@@ -106,6 +106,15 @@ const findMatchingSanityProduct = (product, sanityProducts, options = {}) => {
   );
 };
 
+const findLinkedSanityProduct = (product, sanityProducts) => {
+  if (!Array.isArray(sanityProducts)) return null;
+
+  const productSlug = normalizeShopSlug(product?.handle);
+  if (!productSlug) return null;
+
+  return sanityProducts.find((sanityProduct) => normalizeShopSlug(sanityProduct?.shopifyProductHandle) === productSlug) || null;
+};
+
 const summarizeSanityProductForDebug = (sanityProduct) => {
   if (!sanityProduct) return null;
 
@@ -176,10 +185,17 @@ export const getServerSideProps = withPagesShellProps(async ({ params }) => {
       titleTranslations: item.titleTranslations,
       href: toShopProductPath(item.handle),
     }));
-  const periodicals = isPeriodicalProduct(product) ? await getPeriodicals() : [];
-  const editions = isEditionProduct(product) ? await getEditions() : [];
-  const matchedPeriodical = isPeriodicalProduct(product) ? findMatchingSanityProduct(product, periodicals) : null;
-  const matchedEdition = isEditionProduct(product) ? findMatchingSanityProduct(product, editions, { allowPartialMatch: true }) : null;
+  const [allPeriodicals, allEditions] = await Promise.all([getPeriodicals(), getEditions()]);
+  const linkedPeriodical = findLinkedSanityProduct(product, allPeriodicals);
+  const linkedEdition = findLinkedSanityProduct(product, allEditions);
+  const periodicals = linkedPeriodical || isPeriodicalProduct(product) ? allPeriodicals || [] : [];
+  const editions = linkedEdition || isEditionProduct(product) ? allEditions || [] : [];
+  // An explicit "Shopify Product" link set in Sanity wins; name matching is only the fallback.
+  const matchedPeriodical =
+    linkedPeriodical || (isPeriodicalProduct(product) ? findMatchingSanityProduct(product, periodicals) : null);
+  const matchedEdition =
+    linkedEdition ||
+    (isEditionProduct(product) ? findMatchingSanityProduct(product, editions, { allowPartialMatch: true }) : null);
   const shopPage = await getShopPage();
   const matchDebug = {
     product: {
@@ -194,6 +210,8 @@ export const getServerSideProps = withPagesShellProps(async ({ params }) => {
     checks: {
       isPeriodicalProduct: isPeriodicalProduct(product),
       isEditionProduct: isEditionProduct(product),
+      linkedPeriodical: Boolean(linkedPeriodical),
+      linkedEdition: Boolean(linkedEdition),
     },
     periodicals: {
       fetchedCount: periodicals.length,
