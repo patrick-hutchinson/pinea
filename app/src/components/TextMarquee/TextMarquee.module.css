@@ -1,5 +1,9 @@
 .marquee_outer {
   overflow: hidden;
+  /* Clip only sideways: with line-height 1, accents on capitals (Ö, Ä, Ü) rise
+     above the box and were cut off. Older browsers keep `overflow: hidden`. */
+  overflow-x: clip;
+  overflow-y: visible;
   line-height: 1;
   max-width: 100%;
 }
