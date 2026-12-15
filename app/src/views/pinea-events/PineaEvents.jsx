@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
 import FilterHeader from "@/components/FilterHeader/FilterHeader";
@@ -9,6 +9,8 @@ import Event from "@/components/Calendar/Event";
 import { Head } from "@/components/Calendar/Head";
 import { LanguageContext } from "@/context/LanguageContext";
 import { isPineaEventArchived } from "@/helpers/Calendar/eventTiming";
+import { CSSContext } from "@/context/CSSContext";
+import { useScrollToHash } from "@/helpers/scrollToHash";
 
 import styles from "@/components/Calendar/Calendar.module.css";
 import filterStyles from "@/components/Calendar/CalendarFilter/CalendarFilter.module.css";
@@ -39,8 +41,30 @@ const PineaEvents = ({ events, page }) => {
   const { language } = useContext(LanguageContext);
   const blurPlaceholders = Array.isArray(page?.blurPlaceholders) ? page.blurPlaceholders : [];
 
-  console.log(blurPlaceholders, "blurPlaceholders");
+  const { header_height_total } = useContext(CSSContext);
   const [activeCategories, setActiveCategories] = useState([]);
+
+  // Same anchor behaviour as the calendar: /pinea-events#<eventId> scrolls to the event and blinks it.
+  useScrollToHash(-header_height_total - 50, [header_height_total]);
+
+  useEffect(() => {
+    const targetId = window.location.hash.replace("#", "");
+    const el = targetId ? document.getElementById(targetId) : null;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          el.classList.add(styles.blink);
+          observer.disconnect();
+        }
+      },
+      { root: null, threshold: 0.9 },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const now = new Date();
 
   const pastPineaEvents = useMemo(
