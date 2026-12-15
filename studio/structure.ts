@@ -8,6 +8,7 @@ import {DashboardIcon} from '@sanity/icons'
 import {MasterDetailIcon} from '@sanity/icons'
 
 import {orderRankField, orderRankOrdering} from '@sanity/orderable-document-list'
+import {CreateMembershipDiscount} from './components/CreateMembershipDiscount'
 
 const PICTURE_BRUSH_TOOL_ID = 'f9e08df1-3d1b-4699-8dee-71f005c74b60'
 const BLUR_PLACEHOLDERS_TOOL_ID = 'blurPlaceholders'
@@ -26,6 +27,7 @@ const singletons = [
   'imprint',
   'pictureBrushTool',
   'blurPlaceholders',
+  'newsletterSettings',
 ]
 
 // Add other types you want to hide from Desk here
@@ -37,7 +39,7 @@ export const structure: StructureResolver = (S, context) =>
     .items([
       // Singletons
       S.listItem()
-        .title('Metadaten (SEO, Kontaktdaten)')
+        .title('Site: Metadaten (SEO, Kontaktdaten)')
         .icon(DashboardIcon)
         .child(S.document().schemaType('site').documentId('site')),
 
@@ -251,6 +253,7 @@ export const structure: StructureResolver = (S, context) =>
             'blurPlaceholders',
             'personHomePage',
             'newsletter',
+            'membershipDiscountNewsletter',
           ].includes(listItem.getId()!),
       ),
 
@@ -299,13 +302,13 @@ export const structure: StructureResolver = (S, context) =>
             .items([
               S.listItem()
                 .title('Bild Pinsel')
-                .child(S.document().schemaType('pictureBrushTool').documentId(PICTURE_BRUSH_TOOL_ID)),
+                .child(
+                  S.document().schemaType('pictureBrushTool').documentId(PICTURE_BRUSH_TOOL_ID),
+                ),
               S.listItem()
                 .title('Blur Placeholders')
                 .child(
-                  S.document()
-                    .schemaType('blurPlaceholders')
-                    .documentId(BLUR_PLACEHOLDERS_TOOL_ID),
+                  S.document().schemaType('blurPlaceholders').documentId(BLUR_PLACEHOLDERS_TOOL_ID),
                 ),
             ]),
         ),
@@ -322,5 +325,28 @@ export const structure: StructureResolver = (S, context) =>
       S.listItem()
         .title('Newsletter')
         .schemaType('newsletter')
-        .child(S.documentTypeList('newsletter').title('Newsletter Veröffentlichungen')),
+        .child(
+          S.list()
+            .title('Newsletter')
+            .items([
+              S.listItem()
+                .title('Newsletter Einstellungen')
+                .child(S.document().schemaType('newsletterSettings').documentId('newsletterSettings')),
+              S.listItem()
+                .title('Newsletter Veröffentlichungen')
+                .schemaType('newsletter')
+                .child(S.documentTypeList('newsletter').title('Newsletter Veröffentlichungen')),
+              S.listItem().title('Membership Rabattcodes').child(
+                S.list().title('Membership Rabattcodes').items([
+                  S.listItem().title('Neuer Rabattcode').child(
+                    S.component().id('createMembershipDiscount').title('Neuer Rabattcode').component(CreateMembershipDiscount),
+                  ),
+                  S.listItem().title('Alle Rabattcodes').child(
+                    S.documentTypeList('membershipDiscountNewsletter').title('Membership Rabattcodes')
+                      .initialValueTemplates([]).defaultOrdering([{field: '_createdAt', direction: 'desc'}]),
+                  ),
+                ]),
+              ),
+            ]),
+        ),
     ])

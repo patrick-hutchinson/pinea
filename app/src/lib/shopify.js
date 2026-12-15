@@ -1,4 +1,9 @@
+import {getShopifyLanguage} from '../helpers/shopifyLanguage.js';
+
 const SHOPIFY_API_VERSION = process.env.SHOPIFY_STOREFRONT_API_VERSION || "2026-01";
+const isPublicShopifyEnvironment =
+  process.env.VERCEL_ENV === "production" ||
+  (!process.env.VERCEL_ENV && process.env.NODE_ENV === "production");
 
 const PRODUCTS_QUERY = `
   query GetProducts($first: Int!, $language: LanguageCode) @inContext(language: $language) {
@@ -9,6 +14,8 @@ const PRODUCTS_QUERY = `
         title
         description
         descriptionHtml
+        availableForSale
+        requiresSellingPlan
         metafield(namespace: "custom", key: "product_type") {
           value
         }
@@ -16,6 +23,9 @@ const PRODUCTS_QUERY = `
           value
         }
         preorderNote: metafield(namespace: "custom", key: "preorder_note") {
+          value
+        }
+        publication: metafield(namespace: "custom", key: "veroffentlichung") {
           value
         }
         featuredImage {
@@ -35,6 +45,7 @@ const PRODUCTS_QUERY = `
             id
             title
             availableForSale
+            currentlyNotInStock
             price {
               amount
               currencyCode
@@ -88,6 +99,29 @@ const PRODUCTS_QUERY = `
   }
 `;
 
+const SEARCHABLE_PRODUCTS_QUERY = `
+  query GetSearchableProducts($first: Int!, $language: LanguageCode) @inContext(language: $language) {
+    products(first: $first) {
+      nodes {
+        id
+        handle
+        title
+        description
+        availableForSale
+        metafield(namespace: "custom", key: "product_type") {
+          value
+        }
+        releaseStatus: metafield(namespace: "custom", key: "release_status") {
+          value
+        }
+        publication: metafield(namespace: "custom", key: "veroffentlichung") {
+          value
+        }
+      }
+    }
+  }
+`;
+
 const PRODUCT_BY_HANDLE_QUERY = `
   query GetProductByHandle($handle: String!, $language: LanguageCode) @inContext(language: $language) {
     product(handle: $handle) {
@@ -96,6 +130,8 @@ const PRODUCT_BY_HANDLE_QUERY = `
       title
       description
       descriptionHtml
+      availableForSale
+      requiresSellingPlan
       metafield(namespace: "custom", key: "product_type") {
         value
       }
@@ -103,6 +139,9 @@ const PRODUCT_BY_HANDLE_QUERY = `
         value
       }
       preorderNote: metafield(namespace: "custom", key: "preorder_note") {
+        value
+      }
+      publication: metafield(namespace: "custom", key: "veroffentlichung") {
         value
       }
       featuredImage {
@@ -122,6 +161,7 @@ const PRODUCT_BY_HANDLE_QUERY = `
           id
           title
           availableForSale
+          currentlyNotInStock
           price {
             amount
             currencyCode
@@ -175,7 +215,7 @@ const PRODUCT_BY_HANDLE_QUERY = `
 `;
 
 const CART_QUERY = `
-  query GetCart($cartId: ID!) {
+  query GetCart($cartId: ID!, $language: LanguageCode!) @inContext(language: $language) {
     cart(id: $cartId) {
       id
       checkoutUrl
@@ -257,7 +297,7 @@ const CART_QUERY = `
 `;
 
 const CREATE_CART_MUTATION = `
-  mutation CreateCart($lines: [CartLineInput!]) {
+  mutation CreateCart($lines: [CartLineInput!], $language: LanguageCode!) @inContext(language: $language) {
     cartCreate(input: { lines: $lines }) {
       cart {
         id
@@ -345,7 +385,7 @@ const CREATE_CART_MUTATION = `
 `;
 
 const ADD_LINES_MUTATION = `
-  mutation AddCartLines($cartId: ID!, $lines: [CartLineInput!]!) {
+  mutation AddCartLines($cartId: ID!, $lines: [CartLineInput!]!, $language: LanguageCode!) @inContext(language: $language) {
     cartLinesAdd(cartId: $cartId, lines: $lines) {
       cart {
         id
@@ -433,7 +473,7 @@ const ADD_LINES_MUTATION = `
 `;
 
 const UPDATE_LINES_MUTATION = `
-  mutation UpdateCartLines($cartId: ID!, $lines: [CartLineUpdateInput!]!) {
+  mutation UpdateCartLines($cartId: ID!, $lines: [CartLineUpdateInput!]!, $language: LanguageCode!) @inContext(language: $language) {
     cartLinesUpdate(cartId: $cartId, lines: $lines) {
       cart {
         id
@@ -521,7 +561,7 @@ const UPDATE_LINES_MUTATION = `
 `;
 
 const REMOVE_LINES_MUTATION = `
-  mutation RemoveCartLines($cartId: ID!, $lineIds: [ID!]!) {
+  mutation RemoveCartLines($cartId: ID!, $lineIds: [ID!]!, $language: LanguageCode!) @inContext(language: $language) {
     cartLinesRemove(cartId: $cartId, lineIds: $lineIds) {
       cart {
         id
@@ -623,7 +663,7 @@ const getShopifyConfig = () => {
   return { domain, token };
 };
 
-async function storefrontRequest(query, variables = {}, options = {}) {
+export async function storefrontRequest(query, variables = {}, options = {}) {
   const { domain, token } = getShopifyConfig();
   const endpoint = `https://${domain}/api/${SHOPIFY_API_VERSION}/graphql.json`;
 
@@ -810,6 +850,21 @@ const normalizeProductCategory = (value) => {
   return categoryMap[normalized] || normalized;
 };
 
+const normalizeProductPublication = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+const canShowProductInCurrentEnvironment = (product) => {
+  if (!isPublicShopifyEnvironment) return true;
+
+  return normalizeProductPublication(product?.publication) !== "preview";
+};
+
 const mapProduct = (node) => {
   const media = mapProductMedia(node);
   const nativeMediaSplit = splitNativeProductMedia(media);
@@ -818,11 +873,14 @@ const mapProduct = (node) => {
   const rawReleaseStatus = node?.releaseStatus?.value;
   const releaseStatus = typeof rawReleaseStatus === "string" ? rawReleaseStatus.trim().toLowerCase() : "";
   const preorderNote = typeof node?.preorderNote?.value === "string" ? node.preorderNote.value.trim() : "";
+  const publication = typeof node?.publication?.value === "string" ? node.publication.value.trim() : "";
   const variants = Array.isArray(node?.variants?.nodes)
     ? node.variants.nodes.map((variant) => ({
         id: variant?.id,
         title: variant?.title || "",
         availableForSale: Boolean(variant?.availableForSale),
+        shopifyAvailableForSale: Boolean(variant?.availableForSale),
+        currentlyNotInStock: Boolean(variant?.currentlyNotInStock),
         price: variant?.price || { amount: "0.00", currencyCode: "USD" },
         selectedOptions: Array.isArray(variant?.selectedOptions) ? variant.selectedOptions : [],
       }))
@@ -847,6 +905,7 @@ const mapProduct = (node) => {
     gallery: isSubscription ? [] : nativeMediaSplit.gallery,
     primaryMedium: isSubscription ? null : nativeMediaSplit.primaryMedium || null,
     category: category || null,
+    publication: publication || null,
     releaseStatus: releaseStatus || null,
     preorderNote: preorderNote || null,
     variants,
@@ -861,6 +920,8 @@ const mapProduct = (node) => {
     image: node.featuredImage || null,
     price: firstVariant?.price || node.priceRange?.minVariantPrice || { amount: "0.00", currencyCode: "USD" },
     firstVariantId: firstVariant?.id || null,
+    shopifyProductAvailableForSale: Boolean(node?.availableForSale),
+    requiresSellingPlan: Boolean(node?.requiresSellingPlan),
     availableForSale: variants.some((variant) => variant.availableForSale),
   };
 };
@@ -875,6 +936,25 @@ const toI18nField = (deValue, enValue) => {
   ];
 };
 
+const mapSearchableProduct = (node) => {
+  const rawCategory = node?.metafield?.value;
+  const rawReleaseStatus = node?.releaseStatus?.value;
+  const publication = typeof node?.publication?.value === "string" ? node.publication.value.trim() : "";
+
+  return {
+    _id: node?.id,
+    _type: "shopProduct",
+    handle: node?.handle || "",
+    slug: node?.handle || "",
+    title: node?.title || "",
+    description: node?.description || "",
+    category: normalizeProductCategory(rawCategory) || null,
+    releaseStatus: typeof rawReleaseStatus === "string" ? rawReleaseStatus.trim().toLowerCase() : "",
+    publication: publication || null,
+    availableForSale: Boolean(node?.availableForSale),
+  };
+};
+
 const mergeLocalizedProduct = (deProduct, enProduct) => {
   if (!deProduct) return null;
 
@@ -886,6 +966,35 @@ const mergeLocalizedProduct = (deProduct, enProduct) => {
     preorderNoteTranslations: toI18nField(deProduct.preorderNote || "", enProduct?.preorderNote || ""),
   };
 };
+
+const mergeSearchableProduct = (deProduct, enProduct) => {
+  if (!deProduct) return null;
+
+  return {
+    ...deProduct,
+    title: toI18nField(deProduct.title, enProduct?.title),
+    description: toI18nField(deProduct.description, enProduct?.description),
+  };
+};
+
+export async function getSearchableShopifyProducts(first = 100) {
+  const [deData, enData] = await Promise.all([
+    storefrontRequest(SEARCHABLE_PRODUCTS_QUERY, { first, language: "DE" }, { next: { revalidate: 60 } }),
+    storefrontRequest(SEARCHABLE_PRODUCTS_QUERY, { first, language: "EN" }, { next: { revalidate: 60 } }),
+  ]);
+
+  const deNodes = Array.isArray(deData?.products?.nodes) ? deData.products.nodes : [];
+  const enNodes = Array.isArray(enData?.products?.nodes) ? enData.products.nodes : [];
+  const enById = new Map(enNodes.map((node) => [node.id, node]));
+
+  return deNodes
+    .map((deNode) => {
+      const enNode = enById.get(deNode.id) || null;
+      return mergeSearchableProduct(mapSearchableProduct(deNode), enNode ? mapSearchableProduct(enNode) : null);
+    })
+    .filter(canShowProductInCurrentEnvironment)
+    .filter(Boolean);
+}
 
 export async function getShopifyProducts(first = 12) {
   const [deData, enData] = await Promise.all([
@@ -904,6 +1013,7 @@ export async function getShopifyProducts(first = 12) {
       const enProduct = enNode ? mapProduct(enNode) : null;
       return mergeLocalizedProduct(deProduct, enProduct);
     })
+    .filter(canShowProductInCurrentEnvironment)
     .filter(Boolean);
 }
 
@@ -918,16 +1028,25 @@ export async function getShopifyProductByHandle(handle) {
 
   const deProduct = mapProduct(deData.product);
   const enProduct = enData?.product ? mapProduct(enData.product) : null;
-  return mergeLocalizedProduct(deProduct, enProduct);
+  const product = mergeLocalizedProduct(deProduct, enProduct);
+  return canShowProductInCurrentEnvironment(product) ? product : null;
 }
 
-export async function getCart(cartId) {
+export async function getCart(cartId, language = "de") {
   if (!cartId) return null;
-  const data = await storefrontRequest(CART_QUERY, { cartId }, { cache: "no-store" });
+  const data = await storefrontRequest(CART_QUERY, { cartId, language: getShopifyLanguage(language) }, { cache: "no-store" });
   return mapCart(data?.cart);
 }
 
-export async function addToCart({ cartId, merchandiseId, quantity = 1, sellingPlanId = null, requiresSellingPlan = false }) {
+export async function addToCart({
+  cartId,
+  merchandiseId,
+  quantity = 1,
+  sellingPlanId = null,
+  requiresSellingPlan = false,
+  attributes = [],
+  language = "de",
+}) {
   if (!merchandiseId) throw new Error("Missing merchandiseId.");
   if (requiresSellingPlan && !sellingPlanId) {
     throw new Error("Missing sellingPlanId for subscription line.");
@@ -938,37 +1057,38 @@ export async function addToCart({ cartId, merchandiseId, quantity = 1, sellingPl
       merchandiseId,
       quantity: Math.max(1, Number(quantity) || 1),
       ...(sellingPlanId ? { sellingPlanId } : {}),
+      ...(Array.isArray(attributes) && attributes.length > 0 ? { attributes } : {}),
     },
   ];
 
   if (!cartId) {
-    const data = await storefrontRequest(CREATE_CART_MUTATION, { lines }, { cache: "no-store" });
+    const data = await storefrontRequest(CREATE_CART_MUTATION, { lines, language: getShopifyLanguage(language) }, { cache: "no-store" });
     const result = data?.cartCreate;
     throwUserErrors(result?.userErrors);
     return mapCart(result?.cart);
   }
 
-  const data = await storefrontRequest(ADD_LINES_MUTATION, { cartId, lines }, { cache: "no-store" });
+  const data = await storefrontRequest(ADD_LINES_MUTATION, { cartId, lines, language: getShopifyLanguage(language) }, { cache: "no-store" });
   const result = data?.cartLinesAdd;
   throwUserErrors(result?.userErrors);
   return mapCart(result?.cart);
 }
 
-export async function updateCartLine({ cartId, lineId, quantity }) {
+export async function updateCartLine({ cartId, lineId, quantity, language = "de" }) {
   if (!cartId) throw new Error("Missing cartId.");
   if (!lineId) throw new Error("Missing lineId.");
 
   const safeQuantity = Number(quantity);
 
   if (safeQuantity <= 0) {
-    const data = await storefrontRequest(REMOVE_LINES_MUTATION, { cartId, lineIds: [lineId] }, { cache: "no-store" });
+    const data = await storefrontRequest(REMOVE_LINES_MUTATION, { cartId, lineIds: [lineId], language: getShopifyLanguage(language) }, { cache: "no-store" });
     const result = data?.cartLinesRemove;
     throwUserErrors(result?.userErrors);
     return mapCart(result?.cart);
   }
 
   const lines = [{ id: lineId, quantity: safeQuantity }];
-  const data = await storefrontRequest(UPDATE_LINES_MUTATION, { cartId, lines }, { cache: "no-store" });
+  const data = await storefrontRequest(UPDATE_LINES_MUTATION, { cartId, lines, language: getShopifyLanguage(language) }, { cache: "no-store" });
   const result = data?.cartLinesUpdate;
   throwUserErrors(result?.userErrors);
   return mapCart(result?.cart);

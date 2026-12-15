@@ -96,6 +96,22 @@ header.header svg polygon {
   opacity: 1;
 }
 
+@media screen and (min-width: 1000px) and (max-width: 1350px) {
+  .manageSubscriptionHeaderLink {
+    position: fixed !important;
+    left: 792px !important;
+    top: var(--margin);
+  }
+}
+
+@media screen and (min-width: 1351px) {
+  .manageSubscriptionHeaderLink {
+    position: fixed !important;
+    left: calc(50vw + 142.5px) !important;
+    top: var(--margin);
+  }
+}
+
 .menuIsVisible .controls {
   width: 50%;
   display: grid;
@@ -187,10 +203,35 @@ header.header svg polygon {
 
 .logo {
   position: relative;
-  top: 0;
+  top: 2.5px;
   left: 0;
   white-space: nowrap;
   pointer-events: all;
+}
+
+.logoAnimation {
+  position: relative;
+  display: inline-block;
+  color: inherit;
+  height: 1em;
+  line-height: 1;
+  overflow: visible;
+  white-space: nowrap;
+}
+
+.logoAnimationPending {
+  opacity: 0;
+  visibility: hidden;
+  width: 0;
+}
+
+.logoGlyph {
+  position: absolute;
+  top: 0;
+  display: block;
+  font: inherit;
+  letter-spacing: 0;
+  white-space: pre;
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -206,6 +247,11 @@ header.header svg polygon {
     width: fit-content;
     display: flex;
     gap: 30px;
+  }
+
+  .logo {
+    top: 1.5px;
+    left: 1px;
   }
 }
 

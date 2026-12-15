@@ -1,5 +1,7 @@
 import { draftClient } from "@/lib/draftClient";
-import { getSessionFromRequest, sendMethodNotAllowed } from "@/lib/pages/api";
+import { sendMethodNotAllowed } from "@/lib/pages/api";
+import { getMembershipSessionFromRequest } from "@/lib/auth/membershipSession";
+import { hasActiveMemberAccess } from "@/lib/auth/memberAccess";
 import { isAuthEnabled, isLocalDevelopment } from "@/lib/runtimeFlags";
 
 const toI18nString = (value, language = "en") => [
@@ -113,9 +115,13 @@ export default async function handler(req, res) {
     return;
   }
 
-  const session = getSessionFromRequest(req);
-  if (!session?.email && !isLocalDevelopment) {
+  const session = await getMembershipSessionFromRequest(req, res);
+  if (!session?.email) {
     fail(res, "Unauthorized", 401);
+    return;
+  }
+  if (!hasActiveMemberAccess(session)) {
+    fail(res, "An active membership is required.", 403);
     return;
   }
 
@@ -135,7 +141,13 @@ export default async function handler(req, res) {
   const copyrightArtistName = normalize(payload?.imageMeta?.artistName);
   const workTitle = normalize(payload?.imageMeta?.workTitle);
   const workYear = normalize(payload?.imageMeta?.workYear);
+  const imageCredit = normalize(payload?.imageMeta?.credit);
   const uploadedImageAssetId = normalize(payload?.uploadedImageAssetId);
+
+  if (uploadedImageAssetId && payload?.imageRightsConfirmed !== true) {
+    fail(res, "Please confirm that you have the necessary rights to share the uploaded image.");
+    return;
+  }
 
   if (!category || !title || !startDateInput || !endDateInput || !institution || !city || !countryId) {
     fail(res, "Missing required fields.");
@@ -254,7 +266,7 @@ export default async function handler(req, res) {
     const eventId = `drafts.event-${crypto.randomUUID()}`;
     const copyrightLine =
       uploadedImageAssetId && copyrightArtistName && workTitle && workYear
-        ? `${copyrightArtistName}, ${workTitle}, ${workYear}`
+        ? [copyrightArtistName, workTitle, workYear, imageCredit].filter(Boolean).join(", ")
         : "";
 
     await draftClient.create({

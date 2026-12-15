@@ -1,5 +1,9 @@
 import NewsletterPortableText from "./NewsletterPortableText";
 
+// Keep Outlook-only markup inert until Listmonk evaluates Safe. Otherwise its
+// HTML template parser can strip conditional comments before delivery.
+const listmonkSafe = (html) => `{{ Safe ${JSON.stringify(html).replace(/</g, "\\x3c").replace(/>/g, "\\x3e")} }}`;
+
 const Showcase = ({ block }) => {
   const showcaseLabel = typeof block?.label === "string" ? block.label.trim() : "";
   const hasImageLink = typeof block?.imageLink === "string" && block.imageLink.trim().length > 0;
@@ -8,16 +12,20 @@ const Showcase = ({ block }) => {
   const imageElement = hasImageLink ? (
     <a href={block.imageLink} target="_blank" rel="noopener noreferrer">
       <img
+        className={displaySmallImage ? undefined : "newsletter-showcase-full-image"}
         src={block.image.url}
         alt=""
+        width={displaySmallImage ? 220 : 464}
         border="0"
         style={{ display: "block", width: "100%", height: "auto", margin: "0 auto" }}
       />
     </a>
   ) : (
     <img
+      className={displaySmallImage ? undefined : "newsletter-showcase-full-image"}
       src={block.image.url}
       alt=""
+      width={displaySmallImage ? 220 : 464}
       border="0"
       style={{ display: "block", width: "100%", height: "auto", margin: "0 auto" }}
     />
@@ -25,6 +33,15 @@ const Showcase = ({ block }) => {
 
   return (
     <>
+      <span
+        dangerouslySetInnerHTML={{
+          __html: listmonkSafe(`<!--[if mso]><style type="text/css">
+            table.newsletter-showcase-inner {
+              width: 464px !important;
+            }
+          </style><![endif]-->`),
+        }}
+      />
       <style>{`
         @media only screen and (min-width: 601px) {
           .newsletter-showcase .newsletter-showcase-content {
@@ -33,9 +50,7 @@ const Showcase = ({ block }) => {
           }
 
           .newsletter-showcase .newsletter-showcase-inner {
-            width: 68% !important;
-            min-width: 350px !important;
-            max-width: 600px !important;
+            width: 100% !important;
           }
 
           .newsletter-showcase .newsletter-showcase-running-copy,
@@ -54,22 +69,32 @@ const Showcase = ({ block }) => {
           }
         }
       `}</style>
-      <table className="newsletter-showcase" role="presentation" width="100%" cellPadding="0" cellSpacing="0" border="0">
+      <table className="newsletter-showcase" role="presentation" width="100%" cellPadding="0" cellSpacing="0" border="0" align="center">
         <tbody>
           <tr>
             <td
-              className="newsletter-module-gap-bottom newsletter-showcase-content"
-              style={{ padding: "0 30px", lineHeight: "1.4", maxWidth: "600px", margin: "0 auto", paddingBottom: "75px" }}
+              className="newsletter-showcase-content"
+              align="center"
+              style={{ padding: "0 30px", lineHeight: "1.4", maxWidth: "720px", margin: "0 auto", paddingBottom: 0 }}
             >
+              <span
+                dangerouslySetInnerHTML={{
+                  // Word ignores max-width and can resolve nested 100% tables against
+                  // the wrong ancestor. A physical table keeps every Showcase child aligned.
+                  __html: listmonkSafe(
+                    '<!--[if mso]><table role="presentation" width="464" cellpadding="0" cellspacing="0" border="0" align="center" style="width:464px;border:0;"><tr><td style="padding:0;"><![endif]-->',
+                  ),
+                }}
+              />
               <table
                 className="newsletter-showcase-inner"
                 role="presentation"
-                width="100%"
+                width="464"
                 cellPadding="0"
                 cellSpacing="0"
                 border="0"
                 align="center"
-                style={{ width: "100%", margin: "0 auto", border: 0 }}
+                style={{ width: "100%", maxWidth: "464px", margin: "0 auto", border: 0 }}
               >
                 <tbody>
                   <tr>
@@ -157,6 +182,11 @@ const Showcase = ({ block }) => {
                   </tr>
                 </tbody>
               </table>
+              <span
+                dangerouslySetInnerHTML={{
+                  __html: listmonkSafe("<!--[if mso]></td></tr></table><![endif]-->"),
+                }}
+              />
             </td>
           </tr>
         </tbody>

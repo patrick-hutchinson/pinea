@@ -6,16 +6,6 @@ const CUSTOMER_SUBSCRIPTIONS_QUERY = `
     customer(id: $customerId) {
       id
       email
-      tags
-      subscriptionStatusMetafield: metafield(namespace: "custom", key: "subscription_status") {
-        value
-      }
-      subscriptionTierMetafield: metafield(namespace: "custom", key: "subscription_tier") {
-        value
-      }
-      subscriptionStartDateMetafield: metafield(namespace: "custom", key: "subscription_start_date") {
-        value
-      }
       subscriptionContracts(first: 20) {
         nodes {
           id
@@ -30,6 +20,35 @@ const CUSTOMER_SUBSCRIPTIONS_QUERY = `
               sku
               productId
               variantId
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const CUSTOMER_SUBSCRIPTIONS_BY_EMAIL_QUERY = `
+  query CustomerSubscriptionsByEmail($query: String!) {
+    customers(first: 1, query: $query) {
+      nodes {
+        id
+        email
+        subscriptionContracts(first: 20) {
+          nodes {
+            id
+            status
+            createdAt
+            nextBillingDate
+            lines(first: 10) {
+              nodes {
+                id
+                title
+                sellingPlanName
+                sku
+                productId
+                variantId
+              }
             }
           }
         }
@@ -53,6 +72,9 @@ const getShopDomain = () => {
 const getAdminConfig = () => {
   const domain = getShopDomain();
   if (!domain) return null;
+  if (process.env.SHOPIFY_ADMIN_TOKEN) {
+    return { domain, authMode: "static_token", token: process.env.SHOPIFY_ADMIN_TOKEN };
+  }
 
   // Preferred: Dev Dashboard client credentials flow (2026+).
   const clientId = process.env.SHOPIFY_CLIENT_ID || process.env.SHOPIFY_CUSTOMER_ACCOUNT_CLIENT_ID || "";
@@ -82,7 +104,7 @@ const getEnvPresence = () => {
     hasClientId: Boolean(process.env.SHOPIFY_CLIENT_ID || process.env.SHOPIFY_CUSTOMER_ACCOUNT_CLIENT_ID),
     hasClientSecret: Boolean(process.env.SHOPIFY_CLIENT_SECRET || process.env.SHOPIFY_CUSTOMER_ACCOUNT_CLIENT_SECRET),
     hasStaticAdminToken: Boolean(
-      process.env.SHOPIFY_ADMIN_API_ACCESS_TOKEN ||
+      process.env.SHOPIFY_ADMIN_TOKEN || process.env.SHOPIFY_ADMIN_API_ACCESS_TOKEN ||
         process.env.SHOPIFY_ADMIN_ACCESS_TOKEN ||
         process.env.SHOPIFY_ACCESS_TOKEN,
     ),
@@ -122,13 +144,13 @@ const getAdminAccessToken = async (config) => {
   return cachedToken;
 };
 
-const adminRequest = async (query, variables = {}) => {
+export const adminRequest = async (query, variables = {}, { apiVersion = SHOPIFY_ADMIN_API_VERSION } = {}) => {
   const config = getAdminConfig();
   if (!config) return null;
   const accessToken = await getAdminAccessToken(config);
   if (!accessToken) return null;
 
-  const endpoint = `https://${config.domain}/admin/api/${SHOPIFY_ADMIN_API_VERSION}/graphql.json`;
+  const endpoint = `https://${config.domain}/admin/api/${apiVersion}/graphql.json`;
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -148,6 +170,26 @@ const adminRequest = async (query, variables = {}) => {
   }
 
   return payload?.data || null;
+};
+
+export const getShopifyAdminAccessDiagnostics = async () => {
+  const config = getAdminConfig();
+  if (!config) return {authMode: 'none', reason: 'admin_credentials_unavailable'};
+  const credentialSource = config.authMode === 'static_token'
+    ? ['SHOPIFY_ADMIN_TOKEN', 'SHOPIFY_ADMIN_API_ACCESS_TOKEN', 'SHOPIFY_ADMIN_ACCESS_TOKEN', 'SHOPIFY_ACCESS_TOKEN']
+      .find((key) => process.env[key] === config.token)
+    : process.env.SHOPIFY_CLIENT_ID ? 'SHOPIFY_CLIENT_ID' : 'SHOPIFY_CUSTOMER_ACCOUNT_CLIENT_ID';
+  const data = await adminRequest(`query GiftAdminAccessDiagnostics {
+    currentAppInstallation {
+      app { id title }
+      accessScopes { handle }
+    }
+  }`);
+  return {authMode: config.authMode, credentialSource,
+    hasStaticTokenConfigured: getEnvPresence().hasStaticAdminToken,
+    app: data?.currentAppInstallation?.app || null,
+    grantedScopes: (data?.currentAppInstallation?.accessScopes || []).map((scope) => scope.handle),
+  };
 };
 
 const logShopifySubscriptionPayload = (data, debugBase) => {
@@ -196,6 +238,7 @@ const getIsMemberPlusFromContract = (contract) =>
 
 const inactiveSubscriptionDefaults = {
   hasActiveSubscription: false,
+  subscriptionVerification: "unavailable",
   subscriptionStatus: null,
   subscriptionName: null,
   subscriptionStartDate: null,
@@ -219,39 +262,24 @@ const toSubscriptionSummary = (contract) => {
   };
 };
 
-const pickSubscriptionFromSignals = (customer) => {
-  const tags = Array.isArray(customer?.tags) ? customer.tags : [];
-  const statusFromMetafield = String(customer?.subscriptionStatusMetafield?.value || "")
-    .trim()
-    .toLowerCase();
-  const tierFromMetafield = String(customer?.subscriptionTierMetafield?.value || "").trim();
-  const startDateFromMetafield = String(customer?.subscriptionStartDateMetafield?.value || "").trim() || null;
-  const normalizedTags = tags.map((tag) => String(tag || "").trim().toLowerCase());
-
-  const statusTag = normalizedTags.find((tag) => tag === "subscription:active" || tag === "member:active");
-  const tierTag = tags.find((tag) => String(tag || "").toLowerCase().startsWith("subscription_tier:")) || null;
-  const isMemberPlusTag = tags.some((tag) => isMemberPlusLabel(tag));
-
-  const isActive =
-    statusFromMetafield === "active" ||
-    statusFromMetafield === "true" ||
-    Boolean(statusTag) ||
-    Boolean(tierTag);
-
-  const tierLabelFromTag = tierTag ? tierTag.split(":").slice(1).join(":").trim() : "";
-  const tierLabel = tierFromMetafield || tierLabelFromTag || null;
-
-  if (!isActive) return null;
-  return {
-    hasActiveSubscription: true,
-    subscriptionStatus: "ACTIVE",
-    subscriptionName: tierLabel,
-    subscriptionStartDate: startDateFromMetafield,
-    nextBillingDate: null,
-    contractId: null,
-    subscriptionLines: [],
-    isMemberPlus: isMemberPlusLabel(tierLabel) || isMemberPlusTag,
+const getSubscriptionStatusFromCustomer = (customer, debugBase) => {
+  const contracts = Array.isArray(customer?.subscriptionContracts?.nodes) ? customer.subscriptionContracts.nodes : [];
+  const contractStatuses = contracts.map((contract) => String(contract?.status || "UNKNOWN"));
+  const activeContract = contracts.find((contract) => String(contract?.status || "").toUpperCase() === "ACTIVE");
+  const debug = {
+    ...debugBase,
+    customerIdResolved: customer?.id || null,
+    contractsFound: contracts.length,
+    contractStatuses,
+    reason: !customer ? "no_customer" : activeContract ? "active_contract_found" : contracts.length ? "no_active_contract" : "no_visible_contract",
+    ...(!activeContract && customer && !contracts.length ? {
+      note: "No contracts returned. Shopify Subscriptions-owned contracts may not be visible to this API app. Metafields and tags never grant access.",
+    } : {}),
   };
+  return activeContract
+    ? {hasActiveSubscription: true, subscriptionVerification: "verified", ...toSubscriptionSummary(activeContract), subscriptionSource: "admin_contract_api", debug}
+    : {...inactiveSubscriptionDefaults, subscriptionVerification: customer && contracts.length ? "verified" : "unavailable",
+      subscriptionSource: "admin_contract_api", debug};
 };
 
 export async function getCustomerSubscriptionStatus(shopifyCustomerId) {
@@ -262,13 +290,37 @@ export async function getCustomerSubscriptionStatus(shopifyCustomerId) {
     authMode: config?.authMode || "none",
     env: getEnvPresence(),
   };
+  if (!shopifyCustomerId || !config) {
+    return {...inactiveSubscriptionDefaults, debug: {...debugBase,
+      reason: !shopifyCustomerId ? "missing_customer_id" : "missing_admin_config"}};
+  }
+  try {
+    const data = await adminRequest(CUSTOMER_SUBSCRIPTIONS_QUERY, {customerId: shopifyCustomerId});
+    logShopifySubscriptionPayload(data, debugBase);
+    return getSubscriptionStatusFromCustomer(data?.customer, debugBase);
+  } catch (error) {
+    console.error("Failed to resolve Shopify subscription status:", error);
+    return {...inactiveSubscriptionDefaults, debug: {...debugBase, reason: "exception",
+      error: error instanceof Error ? error.message : "unknown_error"}};
+  }
+}
 
-  if (!shopifyCustomerId) {
+export async function getCustomerSubscriptionStatusByEmail(email) {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const config = getAdminConfig();
+  const debugBase = {
+    customerEmailInput: normalizedEmail || null,
+    shopDomain: getShopDomain() || null,
+    authMode: config?.authMode || "none",
+    env: getEnvPresence(),
+  };
+
+  if (!normalizedEmail) {
     return {
       ...inactiveSubscriptionDefaults,
       debug: {
         ...debugBase,
-        reason: "missing_customer_id",
+        reason: "missing_customer_email",
       },
     };
   }
@@ -284,104 +336,14 @@ export async function getCustomerSubscriptionStatus(shopifyCustomerId) {
       };
     }
 
-    const data = await adminRequest(CUSTOMER_SUBSCRIPTIONS_QUERY, { customerId: shopifyCustomerId });
-    logShopifySubscriptionPayload(data, debugBase);
+    const data = await adminRequest(CUSTOMER_SUBSCRIPTIONS_BY_EMAIL_QUERY, {
+      query: `email:${normalizedEmail}`,
+    });
+    const customer = Array.isArray(data?.customers?.nodes) ? data.customers.nodes[0] : null;
 
-    if (!data?.customer) {
-      if (isDebugEnabled) {
-        console.log("[shopifySubscriptions] no customer returned", debugBase);
-      }
-      return {
-        ...inactiveSubscriptionDefaults,
-        debug: {
-          ...debugBase,
-          reason: "no_customer",
-        },
-      };
-    }
-
-    const contracts = Array.isArray(data.customer.subscriptionContracts?.nodes)
-      ? data.customer.subscriptionContracts.nodes
-      : [];
-    const contractStatuses = contracts.map((contract) => String(contract?.status || "UNKNOWN"));
-
-    const activeContract =
-      contracts.find((contract) => String(contract?.status || "").toUpperCase() === "ACTIVE") || null;
-
-    if (!activeContract) {
-      const signalFallback = pickSubscriptionFromSignals(data?.customer);
-
-      if (isDebugEnabled) {
-        console.log("[shopifySubscriptions] no active contract", {
-          ...debugBase,
-          customerIdResolved: data?.customer?.id || null,
-          contractsFound: contracts.length,
-          contractStatuses,
-          customerTags: data?.customer?.tags || [],
-          customSubscriptionStatus: data?.customer?.subscriptionStatusMetafield?.value || null,
-          customSubscriptionTier: data?.customer?.subscriptionTierMetafield?.value || null,
-          customSubscriptionStartDate: data?.customer?.subscriptionStartDateMetafield?.value || null,
-          usedSignalFallback: Boolean(signalFallback),
-        });
-      }
-      if (signalFallback) {
-        return {
-          ...signalFallback,
-          debug: {
-            ...debugBase,
-            customerIdResolved: data?.customer?.id || null,
-            contractsFound: contracts.length,
-            contractStatuses,
-            customerTags: data?.customer?.tags || [],
-            customSubscriptionStatus: data?.customer?.subscriptionStatusMetafield?.value || null,
-            customSubscriptionTier: data?.customer?.subscriptionTierMetafield?.value || null,
-            customSubscriptionStartDate: data?.customer?.subscriptionStartDateMetafield?.value || null,
-            note: "subscription_contracts not visible; fallback from customer tags/metafields applied",
-            reason: "active_subscription_from_customer_signals",
-          },
-        };
-      }
-      return {
-        ...inactiveSubscriptionDefaults,
-        debug: {
-          ...debugBase,
-          customerIdResolved: data?.customer?.id || null,
-          contractsFound: contracts.length,
-          contractStatuses,
-          customerTags: data?.customer?.tags || [],
-          customSubscriptionStatus: data?.customer?.subscriptionStatusMetafield?.value || null,
-          customSubscriptionTier: data?.customer?.subscriptionTierMetafield?.value || null,
-          customSubscriptionStartDate: data?.customer?.subscriptionStartDateMetafield?.value || null,
-          note: "subscription_contracts may be hidden when owned by another app (e.g. Shopify Subscriptions app)",
-          reason: "no_active_contract",
-        },
-      };
-    }
-
-    const summary = toSubscriptionSummary(activeContract);
-    if (isDebugEnabled) {
-      console.log("[shopifySubscriptions] active contract resolved", {
-        ...debugBase,
-        customerIdResolved: data?.customer?.id || null,
-        contractsFound: contracts.length,
-        contractStatuses,
-        activeContractId: summary.contractId,
-        activeSubscriptionName: summary.subscriptionName,
-      });
-    }
-    return {
-      hasActiveSubscription: true,
-      ...summary,
-      debug: {
-        ...debugBase,
-        customerIdResolved: data?.customer?.id || null,
-        contractsFound: contracts.length,
-        contractStatuses,
-        reason: "active_contract_found",
-      },
-    };
+    return getSubscriptionStatusFromCustomer(customer, debugBase);
   } catch (error) {
-    console.error("Failed to resolve Shopify subscription status:", error);
+    console.error("Failed to resolve Shopify subscription status by email:", error);
     return {
       ...inactiveSubscriptionDefaults,
       debug: {

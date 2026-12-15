@@ -25,7 +25,7 @@ export const siteQuery = `*[_type=="site"][0]{
 
 export const menuQuery = `*[_type=="menu"][0]{
   menu_teaser,
-  mediaAsset[0] ${singleMediaFragment}
+  mediaAsset[] ${singleMediaFragment}
 }`;
 
 export const imprintQuery = `*[_type=="imprint"][0]{
@@ -131,7 +131,12 @@ export const homePageQuery = `*[_type=="homePage"][0]{
     description,
     medium[0] ${mediumQuery},
     reference->{
-      slug
+      _id,
+      _type,
+      slug,
+      title,
+      selector,
+      cover[0] ${mediumQuery}
     }
   },
   frame[0] ${mediumQuery},
@@ -154,19 +159,26 @@ export const homePageQuery = `*[_type=="homePage"][0]{
   },
 }`;
 
-export const searchableData = `*[_type in ["news", "openCall", "visit", "review", "spotOn", "portfolio", "contributor", "event", "person"]
+export const searchableData = `*[_type in ["news", "openCall", "visit", "review", "spotOn", "portfolio", "contributor", "event", "person", "periodical"]
   &&
   (
     (_type == "event" && duration.endDate >= now()) ||           // only future events
-    (_type in ["news", "openCall", "visit", "review", "spotOn", "portfolio", "contributor", "person"]) // keep all others
+    (_type in ["news", "openCall", "visit", "review", "spotOn", "portfolio", "contributor", "person", "periodical"]) // keep all others
   )
 ]{
   _id,
   _type,
   title,
-  teaser,
+  "teaser": select(membersOnlyContent == true => null, teaser),
   name,
+  isbn,
+  selector,
+  info,
   "museum": location->museum,
+  "artistNames": select(
+    _type == "event" => array::compact(artist[]->name),
+    []
+  ),
   "contributorNames": select(
     _type in ["visit", "review", "spotOn"] => array::compact(releaseInfo.contributor[]->name),
     _type == "portfolio" => array::compact([
@@ -237,6 +249,26 @@ export const newsletterQuery = `
   release,
   subject,
   slug,
+  "footerLogosDe": coalesce(*[_id == "newsletterSettings"][0].footerLogosDe[]{
+    _key,
+    name,
+    alt,
+    link,
+    desktopWidth,
+    mobileWidth,
+    outlookWidth,
+    "url": coalesce(image.asset->url, imageUrl)
+  }, []),
+  "footerLogosEn": coalesce(*[_id == "newsletterSettings"][0].footerLogosEn[]{
+    _key,
+    name,
+    alt,
+    link,
+    desktopWidth,
+    mobileWidth,
+    outlookWidth,
+    "url": coalesce(image.asset->url, imageUrl)
+  }, []),
 
   pageBuilder[]{
     _type,
@@ -254,11 +286,22 @@ export const newsletterQuery = `
       }
     },
     _type == "newsletterDoubleFeature" => {
+      sectionHeader,
       story[]{
         featureTitle,
         title,
+        linkType,
         link,
+        "href": select(
+          linkType == "link" => linkUrl,
+          linkType == "email" => "mailto:" + email,
+          linkType == "file" => file.asset->url,
+          defined(link) => link,
+          null
+        ),
+        "downloadFilename": file.asset->originalFilename,
         isSmall,
+        textColor,
         copyright,
         "image": {
           "url": image.asset->url,
@@ -357,7 +400,7 @@ _type,
   label->{
     title
   },
-  darkmode,
+  "darkmode": coalesce(darkmode, slug.current == "kim-da-motta"),
   cover[0] ${mediumQuery},
   teaser,
   article, 
@@ -426,6 +469,7 @@ export const printContributorEntriesQuery = `*[_type=="periodical"]{
 
 export const periodicalsQuery = `*[_type=="periodical"] | order(_createdAt desc){
   _id,
+  _createdAt,
   title,
   shopifyProductHandle,
   isbn,
@@ -718,7 +762,7 @@ export const spotOnQuery = `*[_type=="spotOn"]{
   slug
 }`;
 
-export const eventQuery = `*[_type=="event"]{
+const eventProjection = `{
   _id,
   title,
   artist[]->{
@@ -760,6 +804,13 @@ export const eventQuery = `*[_type=="event"]{
     ${thumbnailFragment}
   }
 }`;
+
+export const eventQuery = `*[_type == "event"]${eventProjection}`;
+
+export const currentEventsQuery = `*[_type == "event" && (
+  !defined(coalesce(duration.endDate, duration.startDate)) ||
+  coalesce(duration.endDate, duration.startDate) >= $today
+)]${eventProjection}`;
 
 export const peopleQuery = `*[_type == "person"]{
   _id,

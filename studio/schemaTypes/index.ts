@@ -44,6 +44,7 @@ import {print} from './print'
 import {visit} from './visit'
 
 import {newsletter} from './newsletter/newsletter'
+import {membershipDiscountNewsletter} from './newsletter/membershipDiscountNewsletter'
 import {newsletterAdBanner} from './newsletter/blocks/newsletterAdBanner'
 import {newsletterAnnouncements} from './newsletter/blocks/newsletterAnnouncements'
 import {newsletterBulletins} from './newsletter/blocks/newsletterBulletins'
@@ -51,6 +52,7 @@ import {newsletterDoubleFeature} from './newsletter/blocks/newsletterDoubleFeatu
 import {newsletterRunningText} from './newsletter/blocks/newsletterRunningText'
 import {newsletterShowcase} from './newsletter/blocks/newsletterShowcase'
 import {newsletterAnnouncement} from './newsletter/blocks/newsletterAnnouncement'
+import {newsletterSettings} from './newsletter/newsletterSettings'
 
 import {periodicalPage} from './periodicalPage'
 import {shopPage} from './shopPage'
@@ -122,6 +124,7 @@ export const schema: {types: SchemaTypeDefinition[]} = {
 
     // Newsletter
     newsletter,
+    membershipDiscountNewsletter,
     newsletterAdBanner,
     newsletterAnnouncements,
     newsletterBulletins,
@@ -129,6 +132,7 @@ export const schema: {types: SchemaTypeDefinition[]} = {
     newsletterRunningText,
     newsletterShowcase,
     newsletterAnnouncement,
+    newsletterSettings,
 
     imprint,
   ],

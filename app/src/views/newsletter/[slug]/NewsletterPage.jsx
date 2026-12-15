@@ -1,5 +1,7 @@
 "use client";
 
+import { Fragment } from "react";
+
 import NewsletterFooter from "../components/NewsletterFooter";
 import NewsletterHeader from "../components/NewsletterHeader";
 
@@ -7,6 +9,43 @@ import { renderNewsletter } from "../helpers/renderNewsletter";
 import NewsletterPineaIcon from "../components/NewsletterPineaIcon";
 
 import styles from "../Newsletter.module.css";
+
+// Keep Outlook-only markup inert until Listmonk evaluates Safe; otherwise its
+// HTML template parser strips conditional comments before delivery.
+const listmonkSafe = (html) => `{{ Safe ${JSON.stringify(html).replace(/</g, "\\x3c").replace(/>/g, "\\x3e")} }}`;
+
+const UNIVERSAL_SPACED_MODULE_TYPES = new Set([
+  "newsletterRunningText",
+  "newsletterShowcase",
+  "newsletterBulletins",
+  "newsletterDoubleFeature",
+  "newsletterAdBanner",
+]);
+
+const NewsletterModuleSpacer = () => (
+  <>
+    <span
+      dangerouslySetInnerHTML={{
+        // Word ignores responsive CSS, so Outlook receives the desktop gap as a
+        // real table row instead of a margin or cell-padding declaration.
+        __html: listmonkSafe(
+          '<!--[if mso]><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="220" style="height:220px;padding:0;font-size:0;line-height:0;mso-line-height-rule:exactly;">&nbsp;</td></tr></table><![endif]-->',
+        ),
+      }}
+    />
+    <span dangerouslySetInnerHTML={{ __html: listmonkSafe("<!--[if !mso]><!-->") }} />
+    <table className="newsletter-module-spacer" role="presentation" width="100%" cellPadding="0" cellSpacing="0" border="0">
+      <tbody>
+        <tr>
+          <td className="newsletter-module-spacer-cell" height="100" style={{ height: "100px", padding: 0, fontSize: 0, lineHeight: 0 }}>
+            &nbsp;
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <span dangerouslySetInnerHTML={{ __html: listmonkSafe("<!--<![endif]-->") }} />
+  </>
+);
 
 const NewsletterPage = ({ site, newsletter }) => {
   const pageBuilder = Array.isArray(newsletter?.pageBuilder) ? newsletter.pageBuilder : [];
@@ -55,24 +94,6 @@ const NewsletterPage = ({ site, newsletter }) => {
           line-height: 21px !important;
         }
 
-        .newsletter-module-gap {
-          margin-top: 75px !important;
-          margin-bottom: 75px !important;
-        }
-
-        .newsletter-module-gap-bottom {
-          padding-bottom: 75px !important;
-        }
-
-        .newsletter-module-gap-vertical {
-          padding-top: 75px !important;
-          padding-bottom: 75px !important;
-        }
-
-        .newsletter-running-gap {
-          padding-bottom: 75px !important;
-        }
-
         @media only screen and (min-width: 601px) {
           .newsletter-page-gutter {
             padding: 12px !important;
@@ -93,22 +114,8 @@ const NewsletterPage = ({ site, newsletter }) => {
             line-height: 1 !important;
           }
 
-          .newsletter-module-gap {
-            margin-top: 120px !important;
-            margin-bottom: 120px !important;
-          }
-
-          .newsletter-module-gap-bottom {
-            padding-bottom: 120px !important;
-          }
-
-          .newsletter-module-gap-vertical {
-            padding-top: 120px !important;
-            padding-bottom: 120px !important;
-          }
-
-          .newsletter-running-gap {
-            padding-bottom: 120px !important;
+          .newsletter-module-spacer-cell {
+            height: 220px !important;
           }
         }
 
@@ -136,15 +143,16 @@ const NewsletterPage = ({ site, newsletter }) => {
             <td align="center" style={{ padding: 0 }}>
               <table
                 role="presentation"
-                width="100%"
+                width="720"
                 cellPadding="0"
                 cellSpacing="0"
                 border="0"
+                align="center"
                 bgcolor="#FFFFFF"
                 className={`container body-text ${styles.content}`}
                 style={{
                   width: "100%",
-                  maxWidth: "1440px",
+                  maxWidth: "720px",
                   margin: "0 auto",
                   backgroundColor: "#FFFFFF",
                 }}
@@ -152,34 +160,80 @@ const NewsletterPage = ({ site, newsletter }) => {
                 <tbody>
                   <tr>
                     <td>
+                      <span
+                        dangerouslySetInnerHTML={{
+                          __html: listmonkSafe(`<!--[if mso]><style type="text/css">
+                            .newsletter-bulletin-section-title {
+                              font-size: 19px !important;
+                              line-height: 21px !important;
+                              mso-line-height-rule: exactly;
+                              padding: 0 !important;
+                            }
+                            .newsletter-bulletin-headline {
+                              font-size: 24px !important;
+                              line-height: 24px !important;
+                              mso-line-height-rule: exactly;
+                            }
+                            .newsletter-bulletin-list .headline {
+                              padding: 0 0 24px !important;
+                              mso-padding-alt: 0 0 24px 0;
+                            }
+                            table.newsletter-bulletin-list {
+                              margin: 0 !important;
+                              padding: 0 !important;
+                              border-collapse: collapse !important;
+                              mso-table-lspace: 0pt;
+                              mso-table-rspace: 0pt;
+                            }
+                            .newsletter-announcements .newsletter-running-copy {
+                              font-size: 19px !important;
+                              line-height: 21px !important;
+                              mso-line-height-rule: exactly;
+                            }
+                          </style><![endif]-->`),
+                        }}
+                      />
                       <NewsletterHeader newsletter={newsletter} />
                       <table role="presentation" width="100%" cellPadding="0" cellSpacing="0" border="0">
                         <tbody>
                           <tr>
                             <td className="newsletter-page-gutter" style={{ padding: "8px" }}>
                               <NewsletterPineaIcon />
-                              {pageBuilder.map((block, index) => (
-                                <table
-                                  key={block?._key || `${block?._type || "block"}-${index}`}
-                                  role="presentation"
-                                  width="100%"
-                                  cellPadding="0"
-                                  cellSpacing="0"
-                                  border="0"
-                                >
-                                  <tbody>
-                                    <tr>
-                                      <td>{renderNewsletter(block, newsletter.language)}</td>
-                                    </tr>
-                                  </tbody>
-                                </table>
-                              ))}
+                              {pageBuilder.map((block, index) => {
+                                const isUniversallySpaced = UNIVERSAL_SPACED_MODULE_TYPES.has(block?._type);
+                                const previousBlock = pageBuilder[index - 1];
+                                const previousIsUniversallySpaced = UNIVERSAL_SPACED_MODULE_TYPES.has(previousBlock?._type);
+
+                                return (
+                                <Fragment key={block?._key || `${block?._type || "block"}-${index}`}>
+                                  {isUniversallySpaced && previousIsUniversallySpaced && <NewsletterModuleSpacer />}
+                                  <table
+                                    role="presentation"
+                                    width="100%"
+                                    cellPadding="0"
+                                    cellSpacing="0"
+                                    border="0"
+                                  >
+                                    <tbody>
+                                      <tr>
+                                        <td className="newsletter-block">{renderNewsletter(block, newsletter.language)}</td>
+                                      </tr>
+                                    </tbody>
+                                  </table>
+                                </Fragment>
+                                );
+                              })}
                             </td>
                           </tr>
                         </tbody>
                       </table>
 
-                      <NewsletterFooter language={newsletter.language} site={site} />
+                      {pageBuilder.length > 0 && <NewsletterModuleSpacer />}
+                      <NewsletterFooter
+                        language={newsletter.language}
+                        logos={newsletter.language === "de" ? newsletter.footerLogosDe : newsletter.footerLogosEn}
+                        site={site}
+                      />
                     </td>
                   </tr>
                 </tbody>

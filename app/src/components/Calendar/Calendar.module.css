@@ -32,8 +32,16 @@ main.main section h3 {
 .pineaEventsMain {
 }
 
-.pineaEventsMain section:has(ul > div:last-of-type .galleryIsVisible) {
-  margin-bottom: 0 !important;
+/* The sticky header reuses .filterHead, which drops the grid below 1280px (the calendar
+   only shows a single FILTER cell there). Keep the columns in step with the event rows. */
+.pineaEventsMain .head.row {
+  grid-template-columns: calc(50% - 4.5px) calc(50% - 4.5px);
+}
+
+@media screen and (min-width: 769px) {
+  .pineaEventsMain .head.row {
+    grid-template-columns: calc(50% - 4.5px) calc(20% - 4.5px) calc(30% - 9px);
+  }
 }
 
 .firstArchiveCountry {

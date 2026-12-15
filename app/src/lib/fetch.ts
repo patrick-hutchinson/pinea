@@ -1,13 +1,14 @@
 import { production } from "./client/production";
 import { preview } from "./client/preview";
+import { getPeriodicalPath } from "./periodicals/periodicalSlug";
 
-const isProduction = process.env.VERCEL_ENV === "production";
-const isPreview = process.env.VERCEL_ENV === "preview";
-const isLocal = !process.env.VERCEL_ENV;
+export const isProductionSanityEnvironment = process.env.VERCEL_ENV === "production";
+export const isPreviewSanityEnvironment = process.env.VERCEL_ENV === "preview";
+export const isLocalSanityEnvironment = !process.env.VERCEL_ENV;
 
 export const getSanityClient = () => {
-  if (isProduction) return production;
-  if (isPreview || isLocal) return preview;
+  if (isProductionSanityEnvironment) return production;
+  if (isPreviewSanityEnvironment || isLocalSanityEnvironment) return preview;
 
   return preview;
 };
@@ -106,44 +107,13 @@ const sanitizeArray = (items: unknown, predicate: (item: any) => boolean) => {
   return items.filter(predicate);
 };
 
-const MEMBERS_ONLY_MESSAGE = {
-  en: "This content is only viewable for P.IN.E.A Members. Consider subscribing to unlock all posts and additional perks!",
-  de: "Dieser Inhalt ist nur für P.IN.E.A Mitglieder sichtbar. Schließe ein Abo ab, um alle Beiträge und zusätzliche Vorteile freizuschalten!",
-};
-
-const MEMBERS_ONLY_TEXT = [
-  { _key: "en", value: MEMBERS_ONLY_MESSAGE.en },
-  { _key: "de", value: MEMBERS_ONLY_MESSAGE.de },
-];
-
-const redactMembersOnlyBulletins = (items: unknown, canViewMembersOnlyContent = false) => {
-  if (!Array.isArray(items)) return [];
-
-  return items.map((item) => {
-    const isMembersOnly = Boolean(item?.membersOnlyContent);
-    const isMembersOnlyLocked = isMembersOnly && !canViewMembersOnlyContent;
-
-    if (!isMembersOnlyLocked) {
-      return {
-        ...item,
-        isMembersOnlyLocked: false,
-      };
-    }
-
-    return {
-      ...item,
-      teaser: MEMBERS_ONLY_TEXT,
-      text: MEMBERS_ONLY_TEXT,
-      link: null,
-      isMembersOnlyLocked: true,
-    };
-  });
-};
+import { redactMembersOnlyBulletins } from "./auth/bulletinAccess";
 
 import {
   aboutPageQuery,
   announcementQuery,
   eventQuery,
+  currentEventsQuery,
   homePageQuery,
   visitsQuery,
   openCallQuery,
@@ -263,12 +233,7 @@ export async function getContributors() {
   const printEntries = Array.isArray(printSource)
     ? printSource.flatMap((periodical) => {
         const periodicalTitle = periodical?.title || "";
-        const selectorValue =
-          (Array.isArray(periodical?.selector)
-            ? periodical.selector.find((item: any) => item?._key === "en")?.value || periodical.selector[0]?.value
-            : periodical?.selector) || "";
-        const selectorParam = hasText(selectorValue) ? encodeURIComponent(selectorValue) : "";
-        const path = selectorParam ? `/print-periodical?selector=${selectorParam}` : "/print-periodical";
+        const path = getPeriodicalPath(periodical);
 
         const entries = Array.isArray(periodical?.printEntries) ? periodical.printEntries : [];
         return entries.filter(Boolean).map((entry: any) => {
@@ -361,6 +326,15 @@ export async function getEvents() {
   const data = await client.fetch(eventQuery);
   const events = sanitizeArray(data, isValidEvent);
   return resolveEventLocationReferences(events);
+}
+
+export async function getCurrentCalendarEvents(now = new Date()) {
+  const formatDate = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const data = await client.fetch(currentEventsQuery, {
+    today: formatDate(now),
+  });
+  return resolveEventLocationReferences(sanitizeArray(data, isValidEvent));
 }
 
 export async function getPeople() {

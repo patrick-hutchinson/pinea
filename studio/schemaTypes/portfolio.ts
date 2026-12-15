@@ -11,6 +11,13 @@ export const portfolio = defineType({
   fields: [
     defineField({name: 'name', title: 'Name des Künstlers', type: 'string'}),
     defineField({
+      name: 'darkmode',
+      title: 'Dark Mode',
+      type: 'boolean',
+      initialValue: false,
+      description: 'Aktivieren für einen schwarzen Hintergrund mit weißem Text auf dieser Portfolio-Seite.',
+    }),
+    defineField({
       name: 'releaseInfo',
       title: 'Author & Erscheinungsdatum',
       type: 'object',
@@ -50,8 +57,7 @@ export const portfolio = defineType({
       name: 'article',
       title: 'Artikel',
       type: 'internationalizedArrayInterviewText',
-      description:
-        '⚠️ Bitte eine Leerzeile zwischen Absätzen lassen (Zwei mal "Enter").',
+      description: '⚠️ Bitte eine Leerzeile zwischen Absätzen lassen (Zwei mal "Enter").',
       validation: (Rule) => Rule.required(),
     }),
     defineField({
@@ -81,7 +87,7 @@ export const portfolio = defineType({
     }),
 
     // 🧡💙❤️💚 ALL
-    defineField({name: 'PDFDownload', title: 'PDF Download', type: 'file'}),
+    defineField({name: 'PDFDownload', title: 'PDF Download (Bonus Material)', type: 'file'}),
 
     defineField({
       name: 'slug',

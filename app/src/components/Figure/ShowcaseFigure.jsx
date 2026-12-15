@@ -12,7 +12,18 @@ import { DimensionsContext } from "@/context/DimensionsContext";
 import { StateContext } from "@/context/StateContext";
 import Media from "../Media/Media";
 
-const ShowcaseFigure = ({ className, path, above, medium, below, background, offsetTop, expandMedia, copyright }) => {
+const ShowcaseFigure = ({
+  className,
+  path,
+  above,
+  medium,
+  below,
+  background,
+  offsetTop,
+  expandMedia,
+  copyright,
+  onMediaClick,
+}) => {
   const { isMobile } = useContext(StateContext);
   const containerRef = useRef(null);
   const [containerDimensions, setContainerDimensions] = useState({ width: 0, height: 0 });
@@ -30,6 +41,7 @@ const ShowcaseFigure = ({ className, path, above, medium, below, background, off
 
   const Wrapper = path ? AnimationLink : "div";
   const wrapperProps = path ? { path } : { style: { width: "100%" } };
+  const shouldExpandMedia = expandMedia ?? Boolean(path || onMediaClick);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -87,7 +99,8 @@ const ShowcaseFigure = ({ className, path, above, medium, below, background, off
           containerDimensions={containerDimensions}
           cropMultiplier={0.5}
           style={{ position: !isMobile && offsetTop && "relative", top: !isMobile && offsetTop && `${offsetTop}px` }}
-          expandMedia={expandMedia}
+          expandMedia={shouldExpandMedia}
+          onClick={onMediaClick}
         />
 
         {(below?.title || below?.subtitle) && (

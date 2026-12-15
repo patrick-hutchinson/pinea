@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { usePathname } from "@/context/RouteContext";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 
 import AnimationLink from "@/components/Animation/AnimationLink";
 
@@ -9,15 +9,232 @@ import styles from "../Header.module.css";
 import { StateContext } from "@/context/StateContext";
 import { stripLocaleFromPathname } from "@/lib/i18n";
 
+const LONG_LOGO_TEXT = "Photography Intermedia Et Al.";
+const SHORT_LOGO_TEXT = "P.IN.E.A";
+const LOGO_KEEPERS = {
+  0: "P",
+  12: "I",
+  13: "N",
+  23: "E",
+  26: "A",
+};
+const SHORT_DOTS = {
+  0: true,
+  13: true,
+  23: true,
+};
+const LOGO_FONT_SIZE = 100;
+const LOGO_FONT_FAMILY = "HBMarginS";
+const LOGO_FONT_WEIGHT = 375;
+const LOGO_LETTER_SPACING = 1.875;
+const SHORT_P_DOT_KERNING = -15;
+
+const getShortCharacter = (index, fallbackCharacter = "") => LOGO_KEEPERS[index] || fallbackCharacter;
+
+const getShortGlyphPositions = (longGlyphs, dotGlyph, shortGlyphWidths = {}) => {
+  const targetByCharacter = {};
+  const positions = {};
+  const widths = {};
+  let x = 0;
+
+  ["P", ".", "I", "N", ".", "E", ".", "A"].forEach((character) => {
+    if (!targetByCharacter[character]) targetByCharacter[character] = [];
+    targetByCharacter[character].push(x);
+
+    const sourceGlyph = longGlyphs.find((glyph) => getShortCharacter(glyph.index, glyph.character) === character);
+    const width =
+      character === "." ? dotGlyph?.advanceWidth || 18 : shortGlyphWidths[character] || sourceGlyph?.advanceWidth || 58;
+
+    x += width + LOGO_LETTER_SPACING + (character === "P" ? SHORT_P_DOT_KERNING : 0);
+  });
+
+  Object.entries(LOGO_KEEPERS).forEach(([index, character]) => {
+    positions[index] = targetByCharacter[character]?.shift() || 0;
+    widths[index] = shortGlyphWidths[character] || longGlyphs[Number(index)]?.advanceWidth || 58;
+  });
+
+  return {
+    positions,
+    widths,
+    width: x - LOGO_LETTER_SPACING,
+  };
+};
+
+const useLogoGlyphData = () => {
+  const [logoData, setLogoData] = useState(null);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const buildLogoData = async () => {
+      if (document?.fonts?.load) {
+        await document.fonts.load(`${LOGO_FONT_WEIGHT} ${LOGO_FONT_SIZE}px ${LOGO_FONT_FAMILY}`);
+      }
+
+      if (document?.fonts?.ready) {
+        await document.fonts.ready;
+      }
+
+      if (!isMounted) return;
+
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+
+      if (!context) return;
+
+      context.font = `${LOGO_FONT_WEIGHT} ${LOGO_FONT_SIZE}px ${LOGO_FONT_FAMILY}`;
+
+      let x = 0;
+      const glyphs = LONG_LOGO_TEXT.split("").map((character, index) => {
+        const advanceWidth = context.measureText(character).width;
+        const glyph = {
+          advanceWidth,
+          character,
+          index,
+          x,
+        };
+
+        x += advanceWidth + LOGO_LETTER_SPACING;
+        return glyph;
+      });
+      const dotGlyph = {
+        advanceWidth: context.measureText(".").width,
+        character: ".",
+      };
+      const shortGlyphWidths = Object.values(LOGO_KEEPERS).reduce(
+        (widths, character) => ({
+          ...widths,
+          [character]: context.measureText(character).width,
+        }),
+        {},
+      );
+      const { positions, width, widths } = getShortGlyphPositions(glyphs, dotGlyph, shortGlyphWidths);
+
+      setLogoData({
+        dotGlyph,
+        glyphs,
+        longWidth: x - LOGO_LETTER_SPACING,
+        shortGlyphPositions: positions,
+        shortGlyphWidths: widths,
+        shortWidth: width,
+        isReady: true,
+      });
+    };
+
+    buildLogoData().catch((error) => {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn("Logo text could not measure font metrics:", error);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  return logoData;
+};
+
+const AnimatedLogoText = ({ text }) => {
+  const isShort = text === SHORT_LOGO_TEXT;
+  const ease = [0.65, 0, 0.35, 1];
+  const spatialDelay = isShort ? 0.12 : 0;
+  const revealDelay = isShort ? 0 : 0.12;
+  const transition = {
+    width: { duration: 0.62, ease, delay: spatialDelay },
+  };
+  const glyphTransition = {
+    opacity: { duration: 0.26, ease, delay: revealDelay },
+    left: { duration: 0.62, ease, delay: spatialDelay },
+  };
+  const dotTransition = {
+    opacity: { duration: 0.24, ease, delay: isShort ? 0.18 : 0 },
+    left: { duration: 0.62, ease, delay: spatialDelay },
+  };
+  const logoData = useLogoGlyphData();
+  const isReady = Boolean(logoData?.isReady);
+
+  if (!isReady) {
+    return <span aria-label={text} className={`${styles.logoAnimation} ${styles.logoAnimationPending}`} typo="h3" />;
+  }
+
+  const longWidth = logoData.longWidth / LOGO_FONT_SIZE;
+  const shortWidth = logoData.shortWidth / LOGO_FONT_SIZE;
+
+  return (
+    <motion.span
+      aria-label={text}
+      className={styles.logoAnimation}
+      initial={false}
+      animate={{
+        opacity: 1,
+        width: `${isShort ? shortWidth : longWidth}em`,
+      }}
+      transition={{
+        opacity: { duration: 0.35, ease: "easeOut" },
+        ...transition,
+      }}
+      typo="h3"
+    >
+      {logoData.glyphs.map((glyph) => {
+        const shouldKeep = Boolean(LOGO_KEEPERS[glyph.index]);
+        const visibleCharacter = isShort && shouldKeep ? getShortCharacter(glyph.index, glyph.character) : glyph.character;
+        const targetX = logoData.shortGlyphPositions[glyph.index] ?? glyph.x;
+
+        return (
+          <motion.span
+            key={`logo-glyph-${glyph.index}`}
+            aria-hidden="true"
+            className={styles.logoGlyph}
+            initial={false}
+            animate={{
+              opacity: isShort ? (shouldKeep ? 1 : 0) : 1,
+              left: `${(isShort && shouldKeep ? targetX : glyph.x) / LOGO_FONT_SIZE}em`,
+            }}
+            transition={glyphTransition}
+          >
+            {visibleCharacter}
+          </motion.span>
+        );
+      })}
+      {logoData.dotGlyph
+        ? Object.keys(SHORT_DOTS).map((afterIndex) => {
+            const targetX = logoData.shortGlyphPositions[afterIndex];
+            const keeperGlyph = logoData.glyphs[Number(afterIndex)];
+            const keeperWidth = logoData.shortGlyphWidths?.[afterIndex] || keeperGlyph?.advanceWidth || 0;
+            const dotX = targetX + keeperWidth + LOGO_LETTER_SPACING + (afterIndex === "0" ? SHORT_P_DOT_KERNING : 0);
+
+            return (
+              <motion.span
+                key={`logo-dot-${afterIndex}`}
+                aria-hidden="true"
+                className={styles.logoGlyph}
+                initial={false}
+                animate={{
+                  opacity: isShort ? 1 : 0,
+                  left: `${(isShort ? dotX : keeperGlyph?.x || 0) / LOGO_FONT_SIZE}em`,
+                }}
+                transition={dotTransition}
+              >
+                .
+              </motion.span>
+            );
+          })
+        : null}
+    </motion.span>
+  );
+};
+
 const Logo = ({ showMenu, showSearch }) => {
   const pathname = usePathname();
   const basePathname = stripLocaleFromPathname(pathname || "/");
-  const { isMobile, isTablet } = useContext(StateContext);
-  const [scrolling, setScrolling] = useState(false);
+  const { isMobile } = useContext(StateContext);
+  const [isLogoCollapsed, setIsLogoCollapsed] = useState(false);
   const [showLongAfterSearchFade, setShowLongAfterSearchFade] = useState(!showSearch);
   const [isRouteTransitioning, setIsRouteTransitioning] = useState(false);
   const isHome = basePathname === "/";
   const previousPathnameRef = useRef(pathname);
+  const previousScrollRef = useRef(0);
 
   useEffect(() => {
     if (showSearch) {
@@ -33,27 +250,34 @@ const Logo = ({ showMenu, showSearch }) => {
   }, [showSearch]);
 
   useEffect(() => {
-    let scrollTimeout;
+    if (typeof window === "undefined") return undefined;
+
+    previousScrollRef.current = window.scrollY || document.documentElement.scrollTop || 0;
 
     const handleScroll = () => {
-      if (isRouteTransitioning) return;
+      if (isRouteTransitioning || showMenu) return;
 
-      clearTimeout(scrollTimeout);
+      const currentScroll = Math.max(0, window.scrollY || document.documentElement.scrollTop || 0);
+      const delta = currentScroll - previousScrollRef.current;
 
-      scrollTimeout = setTimeout(() => {
-        setScrolling(false); // only reset after user stops
-      }, 300);
+      previousScrollRef.current = currentScroll;
 
-      setScrolling(true); // we could also check if it's already true
+      if (currentScroll <= 2) {
+        setIsLogoCollapsed(false);
+        return;
+      }
+
+      if (Math.abs(delta) < 3) return;
+
+      setIsLogoCollapsed(delta > 0);
     };
 
     window.addEventListener("scroll", handleScroll);
 
     return () => {
       window.removeEventListener("scroll", handleScroll);
-      clearTimeout(scrollTimeout);
     };
-  }, [isRouteTransitioning]);
+  }, [isRouteTransitioning, showMenu]);
 
   useEffect(() => {
     const handleTransitionStart = () => setIsRouteTransitioning(true);
@@ -83,14 +307,14 @@ const Logo = ({ showMenu, showSearch }) => {
   }, [isRouteTransitioning]);
 
   const preferredLogoText = useMemo(() => {
-    const useStaticLogo = isMobile === true || isTablet === true;
+    const useStaticLogo = isMobile === true;
 
     if (useStaticLogo) {
       return showMenu || !(isHome && showLongAfterSearchFade) ? "P.IN.E.A" : "Photography Intermedia Et Al.";
     }
 
-    return scrolling ? "P.IN.E.A" : "Photography Intermedia Et Al.";
-  }, [isMobile, isTablet, showMenu, isHome, showLongAfterSearchFade, scrolling]);
+    return isLogoCollapsed ? "P.IN.E.A" : "Photography Intermedia Et Al.";
+  }, [isMobile, showMenu, isHome, showLongAfterSearchFade, isLogoCollapsed]);
 
   const [logoText, setLogoText] = useState(preferredLogoText);
 
@@ -101,19 +325,7 @@ const Logo = ({ showMenu, showSearch }) => {
 
   return (
     <AnimationLink className={styles.logo} path="/">
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span
-          key={logoText}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.22, ease: "easeInOut" }}
-          style={{ display: "inline-block" }}
-          typo="h3"
-        >
-          {logoText}
-        </motion.span>
-      </AnimatePresence>
+      <AnimatedLogoText text={logoText} />
     </AnimationLink>
   );
 };

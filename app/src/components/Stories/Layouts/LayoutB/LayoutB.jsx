@@ -25,10 +25,14 @@ import styles from "./LayoutB.module.css";
 import CoverMedia from "@/components/CoverMedia/CoverMedia";
 import Longcopy from "@/components/Longcopy/Longcopy";
 import ArticleImage from "@/components/ArticleImage/ArticleImage";
+import useCoverMediaBlur from "../../helpers/useCoverMediaBlur";
+import blurStyles from "../CoverMediaBlur.module.css";
 
 const LayoutB = ({ story, stories }) => {
   const { language } = useContext(LanguageContext);
   const { isMobile } = useContext(StateContext);
+  const coverMediaRef = useRef(null);
+  const satelliteRef = useRef(null);
   const safeStory = story || {};
   const safeStories = Array.isArray(stories) ? stories : [];
   const releaseInfo = safeStory?.releaseInfo || {};
@@ -45,6 +49,8 @@ const LayoutB = ({ story, stories }) => {
 
   const secondHalfOffset = countFootnotes(firstHalf, allFootnotes);
   const currentLabel = translate(safeStory.selector);
+  const shouldBlurCover = safeStory.category === "visits" || safeStory.category === "spot-on";
+  useCoverMediaBlur(coverMediaRef, satelliteRef, shouldBlurCover);
 
   const array = safeStories.map((p) => ({
     label: translate(p.selector),
@@ -82,9 +88,14 @@ const LayoutB = ({ story, stories }) => {
       <FilterHeader className={styles.filterHeader} array={array} currentlyActive={currentLabel} />
 
       {safeStory.cover && (
-        <CoverMedia item={safeStory.cover} useCopyrightOverlay={isMobile ? false : true} className={styles.cover_media}>
-          <Label className={styles.label}>{(safeStory.category || "").replace(/-/g, " ")}</Label>
-        </CoverMedia>
+        <div
+          ref={shouldBlurCover ? coverMediaRef : null}
+          className={`${styles.cover_media} ${shouldBlurCover ? blurStyles.coverMediaBlur : ""}`}
+        >
+          <CoverMedia item={safeStory.cover} useCopyrightOverlay={isMobile ? false : true}>
+            <Label className={styles.label}>{(safeStory.category || "").replace(/-/g, " ")}</Label>
+          </CoverMedia>
+        </div>
       )}
       <div className={styles.interview_start}>
         <InterviewTitle />
@@ -93,9 +104,11 @@ const LayoutB = ({ story, stories }) => {
         )}
       </div>
 
-      <BlurContainer className={styles.blur_container}>
+      <div className={styles.blur_container}>
         {Array.isArray(safeStory.gallery) && safeStory.gallery.length > 0 && (
-          <Satellite className={styles.gallery} media={safeStory.gallery} behaviour="expand" />
+          <div ref={shouldBlurCover ? satelliteRef : null}>
+            <Satellite className={styles.gallery} media={safeStory.gallery} behaviour="expand" />
+          </div>
         )}
 
         {safeStory.fullscreenMedia && <CoverMedia item={safeStory.fullscreenMedia} className={styles.fullscreen_media} />}
@@ -126,7 +139,7 @@ const LayoutB = ({ story, stories }) => {
           <PersonInfo className={styles.author_info} person={safeStory.showcase[0]} />
         )}
         <MicroFooter />
-      </BlurContainer>
+      </div>
     </main>
   );
 };

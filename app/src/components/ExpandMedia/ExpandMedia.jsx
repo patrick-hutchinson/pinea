@@ -19,6 +19,8 @@ const ExpandMedia = ({
   disableTapCopyright = false,
   copyrightClassName,
   copyrightStyle,
+  onClick,
+  loadEager = true,
 }) => {
   if (!medium) return;
   const { isMobile, isSafari } = useContext(StateContext);
@@ -67,6 +69,7 @@ const ExpandMedia = ({
         animate={{ scale: initialScale }}
         onHoverStart={() => setIsHovering(true)}
         onHoverEnd={() => setIsHovering(false)}
+        onClick={onClick}
         whileHover={{
           scale: expandMedia ? 1 : initialScale,
           transition: {
@@ -75,7 +78,7 @@ const ExpandMedia = ({
           },
         }}
         style={{
-          zIndex: 2,
+          zIndex: 3,
           width: mediaWidth,
           height: mediaHeight,
           ...style,
@@ -90,7 +93,7 @@ const ExpandMedia = ({
           disableTapCopyright={disableTapCopyright}
           copyrightClassName={copyrightClassName}
           copyrightStyle={copyrightStyle}
-          loadEager="true"
+          loadEager={loadEager}
         />
       </motion.div>
     </>

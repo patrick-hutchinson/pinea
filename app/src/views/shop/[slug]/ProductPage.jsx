@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Media from "@/components/Media/Media";
 import Text from "@/components/Text/Text";
 import { translate } from "@/helpers/translate";
@@ -9,6 +9,7 @@ import { convertToPlainText } from "@/helpers/convertToPlainText";
 import { isPineaIssueTitle } from "@/helpers/isPineaIssueTitle";
 import { formatShopPrice } from "@/helpers/formatShopPrice";
 import { cartContainsSubscription } from "@/helpers/shopCart";
+import { buildGiftCartAttributes, getGiftMembershipGroups } from "@/helpers/giftMembershipOptions";
 import { useLanguage } from "@/context/LanguageContext";
 import { useLenisContext } from "@/context/LenisContext";
 
@@ -21,10 +22,14 @@ import ShopIcon from "@/components/PineaIcon/ShopIcon";
 import BlurContainer from "@/components/BlurContainer/BlurContainer";
 import ComponentSlideshow from "@/components/Slideshow/ComponentSlideshow";
 import TextFigure from "@/components/Figure/TextFigure";
+import Button from "@/components/Buttons/Button";
 
 const BASKET_STORAGE_KEY = "pinea_shopify_cart_id";
 const BASKET_STATE_STORAGE_KEY = "pinea_shopify_basket_state";
 const PRODUCT_FOOTER_HEIGHT = 50;
+const GIFT_MESSAGE_MAX_LENGTH = 250;
+const GIFT_FORM_TEXT_FADE_MS = 220;
+const GIFT_FORM_SCALE_MS = 1000;
 
 const PURCHASE_STATE_LABELS = {
   comingSoon: [
@@ -143,6 +148,24 @@ const getPurchaseState = (product, variant, labels) => {
   return { canAdd: true, label: labels.addToBasket };
 };
 
+const isValidEmail = (value = "") => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value).trim());
+
+const isGiftMembershipProduct = (product, productTitle = "") => {
+  const values = [product?.category, product?.handle, productTitle, product?.title].filter(Boolean).map((value) =>
+    String(value)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_"),
+  );
+
+  return values.some(
+    (value) =>
+      value === "gift_membership" ||
+      value.includes("gift_membership") ||
+      value.includes("membership_gift") ||
+      value.includes("gift_a_membership"),
+  );
+};
+
 const normalizeDescriptionHtml = (input) => {
   const raw = String(input || "")
     .replace(/\r\n/g, "\n")
@@ -198,7 +221,14 @@ const summarizeSanityInfoForDebug = (info = [], language) =>
       })
     : [];
 
-const ProductPage = ({ product, relatedProducts = [], periodical = null, edition = null, matchDebug = null, shopPage = null }) => {
+const ProductPage = ({
+  product,
+  relatedProducts = [],
+  periodical = null,
+  edition = null,
+  matchDebug = null,
+  shopPage = null,
+}) => {
   const showHolidayNotice = shopPage?.showHolidayNotice !== false;
   const { language } = useLanguage();
   const lenis = useLenisContext();
@@ -210,16 +240,31 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
   const [pendingLineId, setPendingLineId] = useState(null);
   const [isBasketOpen, setIsBasketOpen] = useState(false);
   const mainRef = useRef(null);
+  const navigationFooterRef = useRef(null);
   const containerRef = useRef(null);
+  const mediaWrapRef = useRef(null);
   const productGalleryRef = useRef(null);
   const bottomSentinelRef = useRef(null);
   const stableViewportWidthRef = useRef(0);
-  const initialRequiresVariantSelection = Boolean(product?.isSubscription && product?.variants?.length > 1);
+  const giftFormTransitionRef = useRef(null);
+  const initialRequiresVariantSelection = Boolean(
+    (product?.isSubscription || isGiftMembershipProduct(product, product?.title)) && product?.variants?.length > 1,
+  );
   const [selectedVariantId, setSelectedVariantId] = useState(
     initialRequiresVariantSelection ? null : product?.firstVariantId || null,
   );
   const [selectedSellingPlanId, setSelectedSellingPlanId] = useState(product?.defaultSellingPlanId || null);
+  const [selectedGiftMembership, setSelectedGiftMembership] = useState(null);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [giftFormPhase, setGiftFormPhase] = useState("closed");
+  const [giftRecipientEmail, setGiftRecipientEmail] = useState("");
+  const [giftRecipientLanguage, setGiftRecipientLanguage] = useState(language === "en" ? "en" : "de");
+  const [giftMessage, setGiftMessage] = useState("");
+  const [giftPlaceholderMeasured, setGiftPlaceholderMeasured] = useState(false);
+  const giftFormVisible = giftFormPhase !== "closed";
+  const giftFormExpanded = ["openingExpand", "open", "closingTextOut"].includes(giftFormPhase);
+  const giftFormContentVisible = ["open", "closingTextOut"].includes(giftFormPhase);
+  const giftTitleVisible = ["closed", "openingTextOut"].includes(giftFormPhase);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(max-width: 768px)");
@@ -228,6 +273,44 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
     mediaQuery.addEventListener("change", applyMatch);
     return () => mediaQuery.removeEventListener("change", applyMatch);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (giftFormTransitionRef.current) {
+        window.clearTimeout(giftFormTransitionRef.current);
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const mediaWrap = mediaWrapRef.current;
+    if (!mediaWrap) return undefined;
+
+    const setPlaceholderSize = () => {
+      const styles = window.getComputedStyle(mediaWrap);
+      const availableWidth =
+        mediaWrap.clientWidth - parseFloat(styles.paddingLeft || "0") - parseFloat(styles.paddingRight || "0");
+      const availableHeight =
+        mediaWrap.clientHeight - parseFloat(styles.paddingTop || "0") - parseFloat(styles.paddingBottom || "0");
+      const width = Math.max(0, Math.min(availableWidth, availableHeight * 0.75));
+      const height = width * (4 / 3);
+
+      mediaWrap.style.setProperty("--gift-placeholder-width", `${width}px`);
+      mediaWrap.style.setProperty("--gift-placeholder-height", `${height}px`);
+      setGiftPlaceholderMeasured(true);
+    };
+
+    setPlaceholderSize();
+
+    const resizeObserver = new ResizeObserver(setPlaceholderSize);
+    resizeObserver.observe(mediaWrap);
+    window.addEventListener("resize", setPlaceholderSize);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener("resize", setPlaceholderSize);
+    };
+  }, [product?.id]);
 
   useEffect(() => {
     const openBasket = () => setIsBasketOpen(true);
@@ -255,7 +338,7 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
     if (!basketId) return;
 
     const loadBasket = async () => {
-      const response = await fetch(`/api/shopify/cart?cartId=${encodeURIComponent(basketId)}`, {
+      const response = await fetch(`/api/shopify/cart?cartId=${encodeURIComponent(basketId)}&language=${encodeURIComponent(language)}`, {
         cache: "no-store",
       });
       const payload = await response.json();
@@ -288,8 +371,11 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
   }, [basket]);
 
   useEffect(() => {
-    const requiresVariantSelection = Boolean(product?.isSubscription && product?.variants?.length > 1);
+    const requiresVariantSelection = Boolean(
+      (product?.isSubscription || isGiftMembershipProduct(product, product?.title)) && product?.variants?.length > 1,
+    );
     setSelectedVariantId(requiresVariantSelection ? null : product?.firstVariantId || null);
+    setSelectedGiftMembership(null);
     setSelectedSellingPlanId(product?.defaultSellingPlanId || null);
   }, [
     product?.id,
@@ -299,18 +385,18 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
     product?.defaultSellingPlanId,
   ]);
 
-  const addToCart = async () => {
-    if (!selectedVariantId || isAdding) return;
+  const addToCart = async ({ giftAttributes = [] } = {}) => {
+    if (!selectedVariantId || isAdding) return false;
     if (product?.isSubscription && cartContainsSubscription(basket)) {
       window.alert(uiLabels.subscriptionAlreadyInBasket);
-      return;
+      return false;
     }
     const resolvedSellingPlanId = product?.isSubscription
       ? selectedSellingPlanId || product?.defaultSellingPlanId || null
       : null;
     if (product?.isSubscription && !resolvedSellingPlanId) {
       setFeedback(uiLabels.subscriptionMissingSellingPlan);
-      return;
+      return false;
     }
 
     setFeedback(null);
@@ -323,10 +409,12 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           cartId: basketId || null,
+          language,
           merchandiseId: selectedVariantId,
           quantity: 1,
           sellingPlanId: resolvedSellingPlanId,
           requiresSellingPlan: Boolean(product?.isSubscription),
+          attributes: giftAttributes,
         }),
       });
 
@@ -334,7 +422,7 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
       if (!response.ok) {
         if (payload?.error === uiLabels.subscriptionAlreadyInBasket) {
           window.alert(uiLabels.subscriptionAlreadyInBasket);
-          return;
+          return false;
         }
 
         throw new Error(payload?.error || uiLabels.couldNotAddProduct);
@@ -353,8 +441,10 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
       );
 
       setFeedback(uiLabels.addedToBasket);
+      return true;
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : uiLabels.couldNotAddProduct);
+      return false;
     } finally {
       setIsAdding(false);
     }
@@ -371,6 +461,7 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           cartId: basket.id,
+          language,
           lineId,
           quantity,
         }),
@@ -430,11 +521,83 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
   };
 
   const variants = Array.isArray(product?.variants) ? product.variants : [];
-  const hasSelectableVariants = product?.isSubscription && variants.length > 1;
-  const lastVariantId = variants.length > 0 ? variants[variants.length - 1]?.id : null;
-  const isLastVariantSelected = Boolean(selectedVariantId && lastVariantId && selectedVariantId === lastVariantId);
+  const productTitle = translate(product.titleTranslations) || product.title;
+  const isGiftProduct = isGiftMembershipProduct(product, productTitle);
+  const hasSelectableVariants = (product?.isSubscription || isGiftProduct) && variants.length > 1;
   const selectedVariant = variants.find((variant) => variant.id === selectedVariantId) || null;
   const hasRequiredVariantSelection = !hasSelectableVariants || Boolean(selectedVariantId);
+  const giftMembershipGroups = isGiftProduct ? getGiftMembershipGroups(variants) : [];
+  const selectedGiftGroup = giftMembershipGroups.find((group) => group.label === selectedGiftMembership);
+  const footerChoices = isGiftProduct
+    ? selectedGiftGroup
+      ? selectedGiftGroup.variants
+      : giftMembershipGroups.map((group) => ({ id: group.label, selectionLabel: group.label, group }))
+    : variants;
+  const lastFooterChoiceId = footerChoices[footerChoices.length - 1]?.id;
+  const isLastVariantSelected = Boolean(selectedVariantId && selectedVariantId === lastFooterChoiceId);
+  const selectFooterChoice = (choice) => {
+    if (choice.group) {
+      setSelectedGiftMembership(choice.group.label);
+      setSelectedVariantId(choice.group.variants.length === 1 ? choice.group.variants[0].id : null);
+      return;
+    }
+    setSelectedVariantId((previous) => (isMobileViewport && previous === choice.id ? null : choice.id));
+  };
+  const variantFooterChoices = (
+    <>
+      {isGiftProduct && selectedGiftGroup ? (
+        <button
+          type="button"
+          className={styles.variantFooterButton}
+          disabled={giftFormVisible || isAdding}
+          onClick={() => {
+            setSelectedGiftMembership(null);
+            setSelectedVariantId(null);
+          }}
+          aria-label={language === "de" ? "Membership ändern" : "Change membership"}
+        >
+          {language === "de" ? "Zurück" : "Back"}
+        </button>
+      ) : null}
+      {footerChoices.map((choice) => {
+        const label =
+          choice.selectionLabel ||
+          choice.selectedOptions?.map((option) => option?.value).filter(Boolean).join(" / ") ||
+          choice.title;
+        const price = choice.price
+          ? formatShopPrice(choice.price.amount, choice.price.currencyCode, language)
+          : null;
+        return (
+          <button
+            key={choice.id}
+            type="button"
+            disabled={giftFormVisible || isAdding}
+            onClick={() => selectFooterChoice(choice)}
+            aria-pressed={selectedVariantId === choice.id}
+            className={`${styles.variantFooterButton} ${
+              selectedVariantId === choice.id ? styles.variantFooterButtonActive : ""
+            }`}
+          >
+            {price ? `${label} ${price}` : label}
+          </button>
+        );
+      })}
+    </>
+  );
+  const variantFooterContent = isGiftProduct ? (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={selectedGiftMembership || "gift-memberships"}
+        className={styles.variantFooterChoices}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, pointerEvents: "auto" }}
+        exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ opacity: { duration: 0.4, ease: "easeInOut" } }}
+      >
+        {variantFooterChoices}
+      </motion.div>
+    </AnimatePresence>
+  ) : variantFooterChoices;
   const purchaseLabels = {
     comingSoon: translate(PURCHASE_STATE_LABELS.comingSoon) || "Coming soon",
     preOrder: translate(PURCHASE_STATE_LABELS.preOrder) || "Pre-order",
@@ -466,6 +629,7 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
     subscriptionFallback: translate(PRODUCT_UI_LABELS.subscriptionFallback) || "SUBSCRIPTION",
   };
   const purchaseState = getPurchaseState(product, selectedVariant, purchaseLabels);
+  const addButtonDisabled = !purchaseState.canAdd || !hasRequiredVariantSelection || giftFormVisible;
   const subscriptionAlreadyInBasket = Boolean(product?.isSubscription && cartContainsSubscription(basket));
   const addButtonLabel = subscriptionAlreadyInBasket
     ? uiLabels.subscriptionAlreadyInBasket
@@ -473,12 +637,66 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
       ? purchaseLabels.addingToBasket
       : purchaseState.label;
   const displayPrice = selectedVariant?.price || product?.price;
-  const productTitle = translate(product.titleTranslations) || product.title;
+  const canSaveGift = isValidEmail(giftRecipientEmail) && hasRequiredVariantSelection && purchaseState.canAdd;
+  const clearGiftTransition = () => {
+    if (!giftFormTransitionRef.current) return;
+    window.clearTimeout(giftFormTransitionRef.current);
+    giftFormTransitionRef.current = null;
+  };
+  const openGiftForm = () => {
+    setFeedback(null);
+    clearGiftTransition();
+    setGiftFormPhase("openingTextOut");
+    giftFormTransitionRef.current = window.setTimeout(() => {
+      setGiftFormPhase("openingExpand");
+      giftFormTransitionRef.current = window.setTimeout(() => {
+        setGiftFormPhase("open");
+        giftFormTransitionRef.current = null;
+      }, GIFT_FORM_SCALE_MS);
+    }, GIFT_FORM_TEXT_FADE_MS);
+  };
+  const closeGiftForm = ({ clearFields = false } = {}) => {
+    clearGiftTransition();
+    setGiftFormPhase("closingTextOut");
+    giftFormTransitionRef.current = window.setTimeout(() => {
+      setGiftFormPhase("closingCollapse");
+      giftFormTransitionRef.current = window.setTimeout(() => {
+        setGiftFormPhase("closed");
+        if (clearFields) {
+          setGiftRecipientEmail("");
+          setGiftMessage("");
+          setGiftRecipientLanguage(language === "en" ? "en" : "de");
+        }
+        giftFormTransitionRef.current = null;
+      }, GIFT_FORM_SCALE_MS);
+    }, GIFT_FORM_TEXT_FADE_MS);
+  };
+  const cancelGiftForm = () => {
+    closeGiftForm({ clearFields: true });
+    setFeedback(null);
+  };
+  const saveGiftForm = async (event) => {
+    event.preventDefault();
+    if (!canSaveGift) return;
+
+    setFeedback(null);
+
+    try {
+      const added = await addToCart({
+        giftAttributes: buildGiftCartAttributes({ recipientEmail: giftRecipientEmail, message: giftMessage, language: giftRecipientLanguage }),
+      });
+      if (added) {
+        closeGiftForm({ clearFields: true });
+      }
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : uiLabels.couldNotAddProduct);
+    }
+  };
   const productTitleClassName = isPineaIssueTitle(productTitle) ? "pineaIssueTitle" : "";
   const productDescription = translate(product.descriptionTranslations) || product.description;
   const productDescriptionHtml = translate(product.descriptionHtmlTranslations) || product.descriptionHtml || "";
   const normalizedProductDescriptionHtml = normalizeDescriptionHtml(productDescriptionHtml);
-  const sanityInfoSource = periodical || edition || null;
+  const sanityInfoSource = isGiftProduct ? null : periodical || edition || null;
   const sanityInfo = Array.isArray(sanityInfoSource?.info) ? sanityInfoSource.info : [];
   const hasSanityInfo = sanityInfo.length > 0;
   const preorderNote = translate(product.preorderNoteTranslations) || product.preorderNote;
@@ -488,6 +706,25 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
     label: translate(item?.titleTranslations) || item?.title || "",
     href: item?.href,
   }));
+
+  useLayoutEffect(() => {
+    const mainElement = mainRef.current;
+    const footer = navigationFooterRef.current;
+    if (!mainElement || !footer || !isGiftProduct || !isMobileViewport) return undefined;
+
+    const updateFooterHeight = () => {
+      const height = Math.ceil(footer.getBoundingClientRect().height);
+      if (height > 0) mainElement.style.setProperty("--product-footer-height", `${height}px`);
+    };
+
+    updateFooterHeight();
+    const observer = new ResizeObserver(updateFooterHeight);
+    observer.observe(footer);
+    return () => {
+      observer.disconnect();
+      mainElement.style.removeProperty("--product-footer-height");
+    };
+  }, [isGiftProduct, isMobileViewport, product?.id]);
 
   useEffect(() => {
     const mainElement = mainRef.current;
@@ -570,6 +807,20 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
         category: product?.category || null,
         title: productTitle,
         isSubscription: Boolean(product?.isSubscription),
+        releaseStatus: product?.releaseStatus || null,
+        availableForSale: Boolean(product?.availableForSale),
+        shopifyProductAvailableForSale: Boolean(product?.shopifyProductAvailableForSale),
+        requiresSellingPlan: Boolean(product?.requiresSellingPlan),
+        firstVariantId: product?.firstVariantId || null,
+        variants: Array.isArray(product?.variants)
+          ? product.variants.map((variant) => ({
+              id: variant?.id || null,
+              title: variant?.title || null,
+              availableForSale: Boolean(variant?.availableForSale),
+              shopifyAvailableForSale: Boolean(variant?.shopifyAvailableForSale),
+              currentlyNotInStock: Boolean(variant?.currentlyNotInStock),
+            }))
+          : [],
       },
       serverMatchDebug: matchDebug,
       receivedSanity: {
@@ -581,7 +832,7 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
         editionInfoCount: Array.isArray(edition?.info) ? edition.info.length : 0,
       },
       renderDecision: {
-        sanityInfoSourceType: periodical ? "periodical" : edition ? "edition" : null,
+        sanityInfoSourceType: sanityInfoSource ? (periodical ? "periodical" : "edition") : null,
         sanityInfoSourceId: sanityInfoSource?._id || null,
         sanityInfoCount: sanityInfo.length,
         hasSanityInfo,
@@ -613,7 +864,11 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
   ]);
 
   return (
-    <main className={styles.main} ref={mainRef} style={{ "--shop-notice-height": showHolidayNotice ? "35px" : "0px" }}>
+    <main
+      className={`${styles.main} ${isGiftProduct && hasSelectableVariants ? styles.giftProductWithVariants : ""}`}
+      ref={mainRef}
+      style={{ "--shop-notice-height": showHolidayNotice ? "35px" : "0px" }}
+    >
       <FilterHeader array={relatedProductLinks} currentlyActive={productTitle} />
       <ShopHolidayNotice show={showHolidayNotice} text={shopPage?.holidayNotice} />
 
@@ -644,16 +899,98 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
         />
 
         <article className={styles.product}>
-          <div className={styles.mediaWrap}>
-            {product.primaryMedium ? (
+          <div ref={mediaWrapRef} className={`${styles.mediaWrap} ${giftFormExpanded ? styles.mediaWrapGiftFormOpen : ""}`}>
+            {product.primaryMedium && !giftFormVisible ? (
               <div className={styles.primaryMediumWrapper}>
                 <Media medium={product.primaryMedium} objectFit="contain" />
               </div>
             ) : (
-              <div className={styles.imagePlaceholder}>
-                <div typo="h3" className={`${styles.imagePlaceholderTitle} ${productTitleClassName}`}>
-                  {productTitle}
-                </div>
+              <div
+                className={`${styles.imagePlaceholder} ${
+                  giftPlaceholderMeasured ? styles.imagePlaceholderMeasured : ""
+                } ${giftFormExpanded ? styles.imagePlaceholderGiftFormOpen : ""}`}
+              >
+                <AnimatePresence mode="wait">
+                  {giftFormContentVisible ? (
+                    <motion.div
+                      key="gift-content"
+                      typo="h3"
+                      className={styles.giftContent}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: giftFormPhase === "open" ? 1 : 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: GIFT_FORM_TEXT_FADE_MS / 1000, ease: "easeInOut" }}
+                    >
+                      <form id="gift-membership-form" className={styles.giftForm} onSubmit={saveGiftForm}>
+                        <div className={`${styles.giftProductName} ${productTitleClassName}`}>{productTitle}</div>
+                        <textarea
+                          className={styles.giftMessage}
+                          value={giftMessage}
+                          onChange={(event) => setGiftMessage(event.target.value.slice(0, GIFT_MESSAGE_MAX_LENGTH))}
+                          maxLength={GIFT_MESSAGE_MAX_LENGTH}
+                          placeholder={language === "de" ? "Nachricht (optional)" : "Message (optional)"}
+                        />
+                        <div className={styles.giftRecipientFields}>
+                          <input
+                            className={styles.giftEmail}
+                            type="email"
+                            value={giftRecipientEmail}
+                            onChange={(event) => setGiftRecipientEmail(event.target.value)}
+                            placeholder={
+                              language === "de" ? "E-Mail-Adresse des Empfängers" : "Email address of the recipient"
+                            }
+                            required
+                          />
+                          <label className={styles.giftLanguage}>
+                            <span>{language === "de" ? "Sprache der Geschenk-E-Mail" : "Gift email language"}</span>
+                            <select value={giftRecipientLanguage} onChange={(event) => setGiftRecipientLanguage(event.target.value)}>
+                              <option value="de">Deutsch</option>
+                              <option value="en">English</option>
+                            </select>
+                          </label>
+                        </div>
+                        {feedback ? <p className={styles.giftFeedback}>{feedback}</p> : null}
+                      </form>
+                    </motion.div>
+                  ) : giftTitleVisible ? (
+                    <motion.div
+                      key="gift-title"
+                      typo="h3"
+                      className={`${styles.imagePlaceholderTitle} ${productTitleClassName}`}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: giftFormPhase === "closed" ? 1 : 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: GIFT_FORM_TEXT_FADE_MS / 1000, ease: "easeInOut" }}
+                    >
+                      {productTitle}
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
+                <AnimatePresence>
+                  {giftFormContentVisible ? (
+                    <motion.div
+                      key="gift-actions"
+                      typo="h3"
+                      className={styles.giftActions}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: giftFormPhase === "open" ? 1 : 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: GIFT_FORM_TEXT_FADE_MS / 1000, ease: "easeInOut" }}
+                    >
+                      <Button className={styles.giftActionButton} onClick={cancelGiftForm}>
+                        {language === "de" ? "Abbrechen" : "Cancel"}
+                      </Button>
+                      <Button
+                          className={styles.giftActionButton}
+                          type="submit"
+                          form="gift-membership-form"
+                          disabled={!canSaveGift || isAdding}
+                        >
+                          {language === "de" ? "Speichern" : "Save"}
+                        </Button>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
             )}
           </div>
@@ -701,6 +1038,7 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
       </div>
 
       <motion.div
+        ref={navigationFooterRef}
         className={`${styles.navigationFooter} ${!hasProductGallery ? styles.navigationFooterNoGallery : ""} ${
           hasSelectableVariants ? styles.subscriptionFooter : ""
         }`}
@@ -711,48 +1049,24 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
             <div className={styles.subscriptionMobileStack}>
               <motion.div
                 className={`${styles.variantFooter} ${styles.variantFooterMobile} ${
-                  selectedVariantId ? styles.variantFooterWithCheckout : ""
+                  isGiftProduct || selectedVariantId ? styles.variantFooterWithCheckout : ""
                 }`}
-                animate={{ y: selectedVariantId ? 0 : 50 }}
-                transition={{ duration: 0.25, ease: "easeOut" }}
               >
-                {variants.map((variant) => {
-                  const labelFromOptions =
-                    variant.selectedOptions
-                      ?.map((option) => option?.value)
-                      .filter(Boolean)
-                      .join(" / ") || variant.title;
-                  const variantPrice = variant?.price
-                    ? formatShopPrice(variant.price.amount, variant.price.currencyCode, language)
-                    : null;
-
-                  return (
-                    <button
-                      key={variant.id}
-                      type="button"
-                      onClick={() => setSelectedVariantId((prev) => (prev === variant.id ? null : variant.id))}
-                      className={`${styles.variantFooterButton} ${
-                        selectedVariantId === variant.id ? styles.variantFooterButtonActive : ""
-                      }`}
-                    >
-                      {variantPrice ? `${labelFromOptions} ${variantPrice}` : labelFromOptions}
-                    </button>
-                  );
-                })}
+                {variantFooterContent}
               </motion.div>
 
               <AnimatePresence initial={false}>
-                {selectedVariantId ? (
+                {isGiftProduct || selectedVariantId ? (
                   <motion.button
                     key="mobile-subscription-checkout"
                     className={`${styles.addButton} ${styles.subscriptionCheckoutButtonMobile}`}
                     type="button"
-                    onClick={addToCart}
-                    disabled={!purchaseState.canAdd || !hasRequiredVariantSelection}
+                    onClick={isGiftProduct ? openGiftForm : addToCart}
+                    disabled={addButtonDisabled}
                     aria-busy={isAdding ? "true" : "false"}
-                    initial={{ y: 50, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 50, opacity: 0 }}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: addButtonDisabled ? 0.5 : 1 }}
+                    exit={{ opacity: 0 }}
                     transition={{ duration: 0.25, ease: "easeOut" }}
                   >
                     {addButtonLabel}
@@ -762,29 +1076,7 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
             </div>
           ) : (
             <div className={`${styles.variantFooter} ${isLastVariantSelected ? styles.variantFooterLastSelected : ""}`}>
-              {variants.map((variant) => {
-                const labelFromOptions =
-                  variant.selectedOptions
-                    ?.map((option) => option?.value)
-                    .filter(Boolean)
-                    .join(" / ") || variant.title;
-                const variantPrice = variant?.price
-                  ? formatShopPrice(variant.price.amount, variant.price.currencyCode, language)
-                  : null;
-
-                return (
-                  <button
-                    key={variant.id}
-                    type="button"
-                    onClick={() => setSelectedVariantId(variant.id)}
-                    className={`${styles.variantFooterButton} ${
-                      selectedVariantId === variant.id ? styles.variantFooterButtonActive : ""
-                    }`}
-                  >
-                    {variantPrice ? `${labelFromOptions} ${variantPrice}` : labelFromOptions}
-                  </button>
-                );
-              })}
+              {variantFooterContent}
             </div>
           )
         ) : hasProductGallery ? (
@@ -825,8 +1117,8 @@ const ProductPage = ({ product, relatedProducts = [], periodical = null, edition
           <button
             className={`${styles.addButton} ${!hasProductGallery ? styles.addButtonNoGallery : ""}`}
             type="button"
-            onClick={addToCart}
-            disabled={!purchaseState.canAdd || !hasRequiredVariantSelection}
+            onClick={isGiftProduct ? openGiftForm : addToCart}
+            disabled={addButtonDisabled}
             aria-busy={isAdding ? "true" : "false"}
           >
             {addButtonLabel}

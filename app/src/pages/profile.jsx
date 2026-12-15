@@ -8,6 +8,7 @@ import {
 } from "@/lib/fetch";
 import { withPagesShellProps } from "@/lib/pages/shellData";
 import { isAuthEnabled } from "@/lib/runtimeFlags";
+import { withMembershipDateSyncState } from "@/lib/auth/membershipDateSync";
 
 export default function Profile({
   countries,
@@ -16,7 +17,6 @@ export default function Profile({
   manageSubscriptionUrl,
   membersOnlyOpenCallsCount,
   session,
-  showSubscriptionDebug,
   site,
 }) {
   return (
@@ -27,18 +27,12 @@ export default function Profile({
       manageSubscriptionUrl={manageSubscriptionUrl}
       membersOnlyOpenCallsCount={membersOnlyOpenCallsCount}
       session={session}
-      showSubscriptionDebug={showSubscriptionDebug}
       site={site}
     />
   );
 }
 
-export const getServerSideProps = withPagesShellProps(async ({ query, req }) => {
-  const showSubscriptionDebug =
-    query?.debug_sub === "1" ||
-    process.env.DEBUG_SHOPIFY_SUBSCRIPTIONS === "1" ||
-    process.env.NODE_ENV !== "production";
-
+export const getServerSideProps = withPagesShellProps(async ({ req, res }) => {
   if (!isAuthEnabled) {
     return {
       redirect: {
@@ -48,7 +42,7 @@ export const getServerSideProps = withPagesShellProps(async ({ query, req }) => 
     };
   }
 
-  const resolvedSession = await getMembershipSessionFromRequest(req);
+  const resolvedSession = await getMembershipSessionFromRequest(req, res);
 
   if (!resolvedSession?.email) {
     return {
@@ -68,19 +62,6 @@ export const getServerSideProps = withPagesShellProps(async ({ query, req }) => 
     getDownloadableArticlesCount(),
   ]);
 
-  if (showSubscriptionDebug) {
-    console.log("[profile] subscription status", {
-      sessionEmail: resolvedSession?.email || null,
-      sessionShopifyCustomerId: resolvedSession?.shopifyCustomerId || null,
-      hasActiveSubscription: resolvedSession?.hasActiveSubscription || false,
-      subscriptionName: resolvedSession?.subscriptionName || null,
-      subscriptionStartDate: resolvedSession?.subscriptionStartDate || null,
-      isMemberPlus: resolvedSession?.isMemberPlus || false,
-      subscriptionLines: resolvedSession?.subscriptionLines || [],
-      debug: resolvedSession?.debug || null,
-    });
-  }
-
   return {
     props: {
       countries,
@@ -88,8 +69,7 @@ export const getServerSideProps = withPagesShellProps(async ({ query, req }) => 
       manageAccountUrl,
       manageSubscriptionUrl,
       membersOnlyOpenCallsCount,
-      session: resolvedSession,
-      showSubscriptionDebug,
+      session: await withMembershipDateSyncState(resolvedSession),
       site,
     },
   };

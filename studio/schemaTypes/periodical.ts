@@ -5,7 +5,7 @@ import ShopifyProductHandleInput from './components/ShopifyProductHandleInput'
 
 export const periodical = defineType({
   name: 'periodical',
-  title: 'Periodical',
+  title: 'Periodicals',
   type: 'document',
   fields: [
     defineField({name: 'title', title: 'Titel', type: 'string'}),
@@ -129,7 +129,11 @@ export const periodical = defineType({
               validation: (Rule) => Rule.required(),
             }),
             // 🧡💙❤️💚 ALL
-            defineField({name: 'PDFDownload', title: 'PDF Download', type: 'file'}),
+            defineField({
+              name: 'PDFDownload',
+              title: 'PDF Download (Bonus Material)',
+              type: 'file',
+            }),
           ],
           preview: {
             select: {

@@ -215,6 +215,31 @@ export const handler = documentEventHandler(async ({event}) => {
     const eventDoc = event?.document || {}
     const resultDoc = event?.result || {}
 
+    if (pickFirst(dataDoc?._type, eventDoc?._type, resultDoc?._type) === 'membershipDiscountNewsletter') {
+      const documentId = pickFirst(dataDoc?._id, eventDoc?._id, resultDoc?._id)
+      if (!/^membershipDiscount\.[a-zA-Z0-9_-]+$/.test(documentId || '')) return {status: 'ignored-draft'}
+      const secret = process.env.MEMBERSHIP_NEWSLETTER_SYNC_SECRET
+      if (!SITE_URL || !secret) throw new Error('Membership newsletter sync configuration missing')
+      const response = await fetch(`${SITE_URL.replace(/\/$/, '')}/api/newsletter/membership-discount`, {
+        method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${secret}`},
+        body: JSON.stringify({documentId}),
+      })
+      if (!response.ok) {
+        // Only log known errors, never arbitrary response bodies containing personal data.
+        const knownErrors = new Set([
+          'Server configuration missing', 'Unauthorized', 'Invalid JSON', 'Invalid document ID',
+          'Document not found', 'Sync in progress', 'Document changed; retry sync',
+          'Sync failed; check Sanity status',
+        ])
+        let appError
+        try { appError = (await response.json())?.error } catch {}
+        const detail = knownErrors.has(appError) ? appError : 'No recognized app response; check SITE_URL and the website deployment'
+        console.error('Membership sync destination', {host: new URL(SITE_URL).host, status: response.status, detail})
+        throw new Error(`Membership newsletter sync failed (HTTP ${response.status}): ${detail}`)
+      }
+      return await response.json()
+    }
+
     const slug = pickFirst(
       dataDoc?.slug?.current,
       dataDoc?.slug,
@@ -249,13 +274,22 @@ export const handler = documentEventHandler(async ({event}) => {
     // 1. fetch rendered HTML from your site
     const html = await fetchHTML(slug)
 
-    const root = parse(html)
+    // Preserve conditional comments: classic Windows Outlook needs the VML
+    // backgrounds they contain, while Listmonk otherwise receives no fallback.
+    const root = parse(html, {comment: true})
     // console.log(root, 'root')
+    // The MSO-only fixed-width shell is emitted inside this container, so the
+    // campaign stays self-contained when Listmonk receives the rendered body.
     const container = root.querySelector('.container')
 
-    if (!container) throw new Error("Couldn't find .container in HTML")
+    if (!container) throw new Error("Couldn't find newsletter content in HTML")
 
-    const mailHTML = container.toString()
+    // React emits Listmonk Safe expressions inside spans. Remove that wrapper so
+    // Listmonk renders the eventual Outlook conditional comments directly in the cell.
+    const mailHTML = container
+      .toString()
+      .replace(/<span>(<!--\[if mso\]>[\s\S]*?<!\[endif\]-->)<\/span>/g, '$1')
+      .replace(/<span>(\{\{ Safe "(?:\\.|[^"\\])*" \}\})<\/span>/g, '$1')
 
     console.log(mailHTML)
 

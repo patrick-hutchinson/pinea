@@ -6,7 +6,8 @@ import FilterHeader from "@/components/FilterHeader/FilterHeader";
 import { useContext, useEffect, useRef, useState } from "react";
 import { sortEvents } from "../../helpers/Calendar/sortEvents";
 import { onSearch } from "../../helpers/Calendar/onSearch";
-import { isEventCurrent, isPineaEventCurrent, parseEventDate } from "@/helpers/Calendar/eventTiming";
+import { isEventCurrent, isPineaEventCurrent } from "@/helpers/Calendar/eventTiming";
+import { sortHostedEvents } from "@/helpers/Calendar/sortHostedEvents";
 import PineaEventsLink from "@/components/Calendar/PineaEventsLink";
 
 import CountrySection from "./CountrySection";
@@ -23,11 +24,6 @@ import { usePathname, useRouter } from "@/context/RouteContext";
 
 import styles from "@/components/Calendar/Calendar.module.css";
 import filterStyles from "@/components/Calendar/CalendarFilter/CalendarFilter.module.css";
-
-const getEventEndTime = (event) => {
-  const date = parseEventDate(event?.endDate || event?.startDate, { endOfDay: true });
-  return date ? date.getTime() : -Infinity;
-};
 
 const CalendarPage = ({ events, page }) => {
   const blurPlaceholders = Array.isArray(page?.blurPlaceholders) ? page.blurPlaceholders : [];
@@ -86,8 +82,9 @@ const CalendarPage = ({ events, page }) => {
     if (selectedCountry) {
       const el = document.getElementById(`country-${selectedCountry}`);
       if (el) {
-        const offset = header_height + filter_height + 75;
-        const top = el.getBoundingClientRect().top + window.scrollY - offset;
+        const target = el.nextElementSibling || el;
+        const offset = header_height + filter_height;
+        const top = target.getBoundingClientRect().top + window.scrollY - offset;
 
         scrollToTop(top);
       }
@@ -105,20 +102,18 @@ const CalendarPage = ({ events, page }) => {
   const now = new Date();
 
   const hostedEvents = events.filter((event) => event.highlight?.hosted);
-  const latestHostedEvent = [...hostedEvents].sort((a, b) => getEventEndTime(b) - getEventEndTime(a))[0];
-  const currentHostedEvents = hostedEvents.filter((event) => isPineaEventCurrent(event, now));
-  const hosted =
-    latestHostedEvent && !currentHostedEvents.some((event) => event._id === latestHostedEvent._id)
-      ? [...currentHostedEvents, latestHostedEvent]
-      : currentHostedEvents;
+  const hosted = hostedEvents.filter((event) => isPineaEventCurrent(event, now));
+  const sortedHosted = [...hosted].sort(sortHostedEvents(now));
 
   // If you still want them grouped by country afterwards:
   const sortedEntries = Object.entries(
-    sortedEvents.filter((event) => isEventCurrent(event, now)).reduce((acc, event) => {
-      const countryName = translate(event.location?.country?.name);
-      (acc[countryName] ??= []).push(event);
-      return acc;
-    }, {}),
+    sortedEvents
+      .filter((event) => isEventCurrent(event, now))
+      .reduce((acc, event) => {
+        const countryName = translate(event.location?.country?.name);
+        (acc[countryName] ??= []).push(event);
+        return acc;
+      }, {}),
   );
 
   const countries = sortedEntries.map(([country]) => country);
@@ -145,9 +140,10 @@ const CalendarPage = ({ events, page }) => {
       <section className={styles.calendar}>
         <div className={styles.calendar}>
           <ul>
-            {hosted.map((event, index, array) => (
+            {sortedHosted.map((event, index, array) => (
               <Event
                 key={index}
+                loadEager={index === 0}
                 event={event}
                 index={index}
                 array={array}
@@ -165,6 +161,7 @@ const CalendarPage = ({ events, page }) => {
       {sortedEntries.map(([country, events], index) => (
         <CountrySection
           key={country}
+          loadFirstMediaEager={sortedHosted.length === 0 && index === 0}
           country={country}
           events={events}
           setCountryInView={setCountryInView}

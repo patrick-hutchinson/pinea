@@ -9,6 +9,7 @@ import { StateContext } from "@/context/StateContext";
 import { MenuContext } from "@/context/MenuContext";
 import { AnimationContext } from "@/context/AnimationContext";
 import { SearchContext } from "@/context/SearchContext";
+import { useLenisContext } from "@/context/LenisContext";
 
 import { enableScroll, disableScroll } from "@/helpers/blockScrolling";
 
@@ -34,32 +35,35 @@ const Header = ({
   const { searchQuery } = useContext(SearchContext);
   const pathname = usePathname();
   const basePathname = stripLocaleFromPathname(pathname || "/");
+  const lenis = useLenisContext();
 
   const isHome = basePathname === "/";
   const isShopRoute = basePathname === "/shop" || basePathname.startsWith("/shop/");
   const isProfileRoute = basePathname === "/profile" || basePathname.startsWith("/profile/");
-  const darkMenuPaths = ["/stories/portfolios/kim-da-motta", "/imprint", "/profile"];
-  const isDarkMenuRoute = darkMenuPaths.some((path) => basePathname.includes(path));
 
   const [showSearch, setShowSearch] = useState(false);
 
   const { showMenu, setShowMenu } = useContext(MenuContext);
 
   useEffect(() => {
+    if (showMenu) return;
+
     hasEntered && enableScroll();
     basePathname !== "/" && enableScroll();
-  }, [basePathname, hasEntered]);
+  }, [basePathname, hasEntered, showMenu]);
 
   useEffect(() => {
     if (showMenu) {
       disableScroll();
+      lenis?.stop?.();
       return;
     }
 
     if (basePathname !== "/" || hasEntered) {
       enableScroll();
+      lenis?.start?.();
     }
-  }, [showMenu, hasEntered, basePathname]);
+  }, [showMenu, hasEntered, basePathname, lenis]);
 
   const showSearchbar = !(isMobile && showMenu);
   const showDesktopSearchTitle = isHome && isMobile === false && searchQuery.length >= 2;
@@ -78,7 +82,7 @@ const Header = ({
 
   return (
     <motion.header
-      className={`${styles.header} ${showMenu && styles.menuIsVisible}`}
+      className={`${styles.header} ${showMenu && styles.menuIsVisible} ${isProfileRoute ? styles.profileHeader : ""}`}
       data-menu-open={showMenu ? "true" : "false"}
       style={{
         background: showMenu || isHome ? "transparent" : "#fff",
@@ -102,7 +106,7 @@ const Header = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: { duration: 0.4 } }}
-                transition={{ duration: 0.4 }}
+                transition={{ duration: 0.4, delay: 1, ease: "easeInOut" }}
                 style={{ zIndex: 40, pointerEvents: "all" }}
               >
                 <PageTitle />
@@ -115,7 +119,12 @@ const Header = ({
           {isProfileRoute ? (
             <div className={styles.manageHeaderLinks}>
               {manageAccountUrl ? (
-                <a href={manageAccountUrl} target="_blank" rel="noreferrer" className={styles.manageSubscriptionHeaderLink}>
+                <a
+                  href={manageAccountUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`${styles.manageSubscriptionHeaderLink} ${styles.manageAccountHeaderLink}`}
+                >
                   Manage Account
                 </a>
               ) : null}
@@ -124,7 +133,7 @@ const Header = ({
                   href={manageSubscriptionUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className={styles.manageSubscriptionHeaderLink}
+                  className={`${styles.manageSubscriptionHeaderLink} ${styles.manageSubscriptionHeaderLinkAligned}`}
                 >
                   Manage Subscription
                 </a>
