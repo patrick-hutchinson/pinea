@@ -10,7 +10,7 @@ import { Head } from "@/components/Calendar/Head";
 import { LanguageContext } from "@/context/LanguageContext";
 import { isPineaEventArchived } from "@/helpers/Calendar/eventTiming";
 import { CSSContext } from "@/context/CSSContext";
-import { useScrollToHash } from "@/helpers/scrollToHash";
+import { getHashId, useScrollToHash } from "@/helpers/scrollToHash";
 
 import styles from "@/components/Calendar/Calendar.module.css";
 import filterStyles from "@/components/Calendar/CalendarFilter/CalendarFilter.module.css";
@@ -48,7 +48,7 @@ const PineaEvents = ({ events, page }) => {
   useScrollToHash(-header_height_total - 50, [header_height_total]);
 
   useEffect(() => {
-    const targetId = window.location.hash.replace("#", "");
+    const targetId = getHashId();
     const el = targetId ? document.getElementById(targetId) : null;
     if (!el) return;
 

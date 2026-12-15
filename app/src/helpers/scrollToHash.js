@@ -4,14 +4,35 @@
 import { useEffect } from "react";
 import { useLenisContext } from "@/context/LenisContext";
 
+// The element id from the URL hash. Ignores anything after the id, such as text a share sheet
+// appended ("#<id>%20Share%20this%20event:").
+export const getHashId = () => {
+  if (typeof window === "undefined" || !window.location.hash) return "";
+
+  let hash = window.location.hash.slice(1);
+  try {
+    hash = decodeURIComponent(hash);
+  } catch {}
+
+  return hash.trim().split(/\s+/)[0] || "";
+};
+
+// Position in the document without CSS transforms: page-entrance animations move content
+// while they play, and measuring then made links land too low.
+const layoutTop = (el) => {
+  let top = 0;
+  for (let node = el; node; node = node.offsetParent) top += node.offsetTop;
+  return top;
+};
+
 export const useScrollToHash = (offset = 0, deps = []) => {
   const lenis = useLenisContext();
 
   useEffect(() => {
     const scroll = () => {
-      if (!window.location.hash) return;
+      const id = getHashId();
+      if (!id) return;
 
-      const id = window.location.hash.slice(1);
       const el = document.getElementById(id);
       if (!el) return;
 
@@ -23,7 +44,7 @@ export const useScrollToHash = (offset = 0, deps = []) => {
       const stickyTop = stickyHead ? parseFloat(getComputedStyle(stickyHead).top) : NaN;
       const resolvedOffset = Number.isFinite(stickyTop) ? -(stickyTop + stickyHead.offsetHeight) : offset;
 
-      const y = el.getBoundingClientRect().top + window.scrollY + resolvedOffset;
+      const y = layoutTop(el) + resolvedOffset;
 
       if (lenis) {
         lenis.scrollTo(y, { duration: 0.8 });

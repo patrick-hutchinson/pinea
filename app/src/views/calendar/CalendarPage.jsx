@@ -17,7 +17,7 @@ import AdBanner from "@/components/AdBanner/AdBanner";
 import { CSSContext } from "@/context/CSSContext";
 
 import { translate } from "@/helpers/translate";
-import { useScrollToHash } from "@/helpers/scrollToHash";
+import { getHashId, useScrollToHash } from "@/helpers/scrollToHash";
 import { useLenisContext } from "@/context/LenisContext";
 
 import { usePathname, useRouter } from "@/context/RouteContext";
@@ -54,7 +54,7 @@ const CalendarPage = ({ events, page }) => {
   useScrollToHash(-header_height_total - 50, [header_height_total]);
 
   useEffect(() => {
-    const targetId = window.location.hash.replace("#", "");
+    const targetId = getHashId();
     const el = document.getElementById(targetId);
     if (!el) return;
 
